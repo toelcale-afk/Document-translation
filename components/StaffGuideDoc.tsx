@@ -12,6 +12,7 @@ import {
   Printer,
   RotateCcw,
 } from 'lucide-react';
+import { APPS_SCRIPT_NOTE, APPS_SCRIPT_STEPS, COPY_PASTE_GUIDE } from '../utils/copyPasteGuide';
 
 interface StaffGuideDocProps {
   onNavigateTab: (tab: 'qr' | 'studio' | 'library' | 'guide') => void;
@@ -33,6 +34,7 @@ const GUIDE_SECTIONS: GuideSectionMeta[] = [
   { id: 'annual-updates', num: '07', title: 'Next-Year Updates (Same QR Code)' },
   { id: 'client-view', num: '08', title: 'What Clients See on Phone or Computer' },
   { id: 'checklist', num: '09', title: 'Publish Checklist & Quick Answers' },
+  { id: 'copy-paste', num: '10', title: 'What to Copy & Where to Paste It' },
 ];
 
 const PUBLISH_CHECKLIST_ITEMS: Array<{ id: string; label: string; detail: string }> = [
@@ -48,8 +50,8 @@ const PUBLISH_CHECKLIST_ITEMS: Array<{ id: string; label: string; detail: string
   },
   {
     id: 'langs-bundled',
-    label: 'Featured languages configured & bundled in Step 3',
-    detail: 'Pre-translate featured languages into the .html file for instant offline-ready switching.',
+    label: 'Languages translated and recorded in Step 3',
+    detail: 'Translate and record each language, and look at the spots the check marked.',
   },
   {
     id: 'html-previewed',
@@ -58,13 +60,13 @@ const PUBLISH_CHECKLIST_ITEMS: Array<{ id: string; label: string; detail: string
   },
   {
     id: 'url-confirmed',
-    label: 'Verified wearecp.org URL matches the downloaded filename',
-    detail: 'Confirm Step 4 points to the exact path where Webfitters will host the .html file.',
+    label: 'Verified wearecp.org URL matches the web page name',
+    detail: 'Confirm Step 4 points to the exact path where Webfitters will host the page.',
   },
   {
     id: 'qr-scanned',
     label: 'Scanned the QR code with a phone before printing flyers',
-    detail: 'After Webfitters uploads the .html file, scan the QR PNG once to verify end-to-end.',
+    detail: 'After Webfitters uploads the website files, scan the QR PNG once to verify end-to-end.',
   },
 ];
 
@@ -103,7 +105,7 @@ function buildPrintableGuideHtml(): string {
     <li><strong>Sign in to Google AI Studio:</strong> Go to <code>https://aistudio.google.com/</code> and sign in with a Google or CP staff Google account. No credit card is required for the free tier.</li>
     <li><strong>Accept the terms:</strong> Review and accept the Google AI Studio Terms of Service on first sign-in.</li>
     <li><strong>Generate your API key:</strong> Click <strong>Get API key</strong> in the left sidebar, then click <strong>Create API key</strong>. Choose an existing Google Cloud project or let AI Studio create a new free project automatically.</li>
-    <li><strong>Copy and attach the key:</strong> Copy the key (starts with <code>AIza...</code>) and save it as the environment variable <code>GEMINI_API_KEY</code> in your hosting settings (Cloud Run, Vercel, Render, or Railway) or inside your local <code>.env</code> file (<code>GEMINI_API_KEY="your-key-here"</code>), then restart the app.</li>
+    <li><strong>Copy and attach the key:</strong> Copy the key (starts with <code>AIza...</code>) then click <strong>Add key</strong> at the top of the Handout Pipeline, paste it, and click <strong>Test and save</strong>.</li>
   </ol>
   <div class="box">
     <strong>Keep your key private:</strong> Never paste your API key into a public handout, email, or downloaded <code>.html</code> file. Visitors scanning QR codes on <code>wearecp.org</code> never need an account or API key.
@@ -111,8 +113,9 @@ function buildPrintableGuideHtml(): string {
 
   <h2>03. Step 1: Add &amp; Translate Documents</h2>
   <ol>
+    <li><strong>See a finished one first (optional):</strong> Click <strong>Open sample page</strong> at the top of the Handout Pipeline. It opens a finished English and Spanish handout and needs no key. Step 4 shows it on an example website.</li>
     <li><strong>Add your handout:</strong> Upload a PDF (keeps visual page images so visitors see the real flyer), upload a Word/TXT file, paste a public Google Doc link and click Import, or paste text directly.</li>
-    <li><strong>Set Title &amp; Year:</strong> Enter a clear Handout Title and Year Tag (used to name your standalone <code>.html</code> file automatically).</li>
+    <li><strong>Set Title &amp; Year:</strong> Enter a clear Handout Title and Year Tag (shown in your library and on the downloads you keep).</li>
     <li><strong>Optional Translation Coach:</strong> Choose Offline Dictionary/Browser or AI Translation Coach, pick a target language (27 languages including Spanish, White Hmong, Green Hmong, Swahili, and Wisconsin Indigenous languages), and click <strong>Run All Checks</strong> to review any flagged spots before applying the translation.</li>
     <li><strong>Save to Library:</strong> Sign in with Google at the top of the Handout Pipeline and click <strong>Save Handout</strong> so your work is backed up in your library for future updates.</li>
   </ol>
@@ -122,46 +125,56 @@ function buildPrintableGuideHtml(): string {
     <li><strong>Choose a voice:</strong> Select one of the studio voices or a reusable custom voice created in the <strong>Voice Profiles</strong> tab (you can also use <strong>AI Voice Match</strong> in the top bar to find a warm, natural match).</li>
     <li><strong>Generate &amp; tune audio:</strong> Click <strong>Generate Full Audio</strong> to create a studio WAV narration. Adjust speed, pitch, or EQ if needed.</li>
     <li><strong>Fix one specific spot in a previous WAV:</strong> Click <strong>Load Previous WAV</strong> in the WAV Spot-Fix Editor, click the waveform to listen and mark <strong>Start</strong> and <strong>End</strong> around the exact word or sentence, type only the corrected phrase, and click <strong>Fix This Spot</strong> (or upload a replacement clip / cut the spot). The rest of your previous WAV stays 100% untouched. Click <strong>Download Fixed WAV</strong> anytime.</li>
-    <li><strong>Automatic linking:</strong> Generated or patched studio WAV audio and per-page timing markers are saved automatically and ready to embed inside your standalone <code>.html</code> page in Step 3.</li>
+    <li><strong>Other languages:</strong> Step 2 records the original document. Record every other language in Step 3.</li>
   </ol>
 
   <h2>05. Step 3: Standalone HTML Web Page</h2>
   <ol>
-    <li><strong>Configure the Client Language Chooser:</strong> Keep the language chooser checked and pick which quick-pick language buttons appear first (all 27 languages remain available in the More languages dropdown).</li>
-    <li><strong>Pre-Translate &amp; Bundle Featured Languages (Recommended):</strong> Click <strong>Pre-Translate &amp; Bundle Featured Languages into .html</strong> so Spanish, Hmong, Swahili, or other featured languages are stored right inside the <code>.html</code> file for instant, zero-server switching on any phone.</li>
-    <li><strong>Embed Studio WAV (Optional):</strong> Leave the Step 2 WAV checkbox enabled if you want your studio narration embedded directly in the page; uncheck it to keep the file tiny and use built-in device voices.</li>
-    <li><strong>Test &amp; Download:</strong> Try the live preview directly inside Step 3, confirm the <code>https://www.wearecp.org/handouts/</code> folder URL, and click <strong>Download .html</strong>.</li>
+    <li><strong>Translate:</strong> Click <strong>Translate featured languages</strong>. New handouts start with English and Spanish. Choose more languages at the top of Step 3. Paragraphs already translated in an earlier handout on this computer are reused, so only new wording is sent to Google.</li>
+    <li><strong>Check:</strong> The built-in dictionary check marks spots worth a look. With a key, click <strong>Check with AI</strong> to have the translation compared with the original and corrected.</li>
+    <li><strong>Record:</strong> Click <strong>Record all</strong>. Each page is recorded once and saved. To use a person instead, open <strong>Pages</strong> and upload their recording.</li>
+    <li><strong>If you add Hmong:</strong> Google does not list a Hmong voice. Ask a fluent speaker to read and listen under <strong>Pages</strong>, correct the wording there, and record the changed pages again. Hmong stays off the website until you tick that a fluent speaker has checked it.</li>
+    <li><strong>Set the web page name:</strong> The QR code opens this name. Once a QR code is printed, never change it.</li>
+    <li><strong>Download website files:</strong> Test the preview, then click <strong>Download website files</strong>. The zip holds the small web page, its compressed recordings, and a note for Webfitters.</li>
+    <li><strong>Keep the originals:</strong> Click <strong>Download WAV files</strong> and <strong>Save staff copy</strong>, and keep both in the center&apos;s own files. Never put the staff copy on the website.</li>
   </ol>
 
   <h2>06. Step 4: wearecp.org, Webfitters &amp; Canva</h2>
   <div class="box">
     <h3>Two ways to publish on wearecp.org</h3>
     <ol>
-      <li><strong>Dedicated /handouts/ folder (recommended):</strong> Ask Webfitters once to enable a <code>https://www.wearecp.org/handouts/</code> folder. Upload each downloaded <code>.html</code> file there and add the matching QR PNG/SVG to the website page and printed handout.</li>
-      <li><strong>WordPress Custom HTML page/tab:</strong> Create a new page or tab on wearecp.org, click <strong>Copy HTML</strong> in Step 3, paste into a Custom HTML block, publish, and paste that page URL into Step 4’s exact URL override box.</li>
+      <li><strong>Dedicated /handouts/ folder (recommended):</strong> Ask Webfitters once to enable a <code>https://www.wearecp.org/handouts/</code> folder. Unzip the website files and upload everything inside there, keeping the folder of recordings next to the <code>.html</code> file, and add the matching QR PNG/SVG to the website page and printed handout.</li>
+      <li><strong>WordPress Custom HTML page/tab:</strong> Create a new page or tab on wearecp.org, click <strong>Copy HTML</strong> in Step 3, paste into a Custom HTML block, publish, and paste that page URL into Step 4’s exact URL override box. Use this for reading only: the pasted page has no recordings.</li>
     </ol>
   </div>
   <ul>
-    <li><strong>Webfitters Handoff Note:</strong> Open the Webfitters tab in Step 4 and copy the pre-filled email note—attach your downloaded <code>.html</code> file and QR PNG/SVG.</li>
+    <li><strong>Webfitters Handoff Note:</strong> Open the Webfitters tab in Step 4 and copy the pre-filled email note—attach your website files zip and QR PNG/SVG.</li>
     <li><strong>Canva Flyers:</strong> Download the HD PNG or SVG QR card from the right panel, upload it to Canva Uploads, place it on your flyer, and optionally link the QR image to the same URL for digital PDFs.</li>
   </ul>
 
   <h2>07. Next-Year Updates (Keep the Same QR Code!)</h2>
   <ol>
-    <li>Open <strong>Saved Handouts</strong> in Step 1 (or open <strong>Annual Update &amp; Sentence Diff</strong> and import last year’s <code>.html</code> file).</li>
+    <li>Open <strong>Saved Handouts</strong> in Step 1 (or click <strong>Open staff copy</strong> there if it was made on another computer).</li>
     <li>Use quick Find &amp; Replace (for example, <code>2026</code> &rarr; <code>2027</code>) or paste the revised document to see every removed, added, and modified sentence highlighted per page.</li>
     <li>Choose which sentence cuts or additions to accept, then apply updates—only changed pages are marked for audio updates.</li>
-    <li>In Step 2, either spot-fix the exact changed phrase in your previous WAV or regenerate audio <strong>only on the changed pages</strong> while keeping untouched pages intact.</li>
-    <li>Download the new <code>.html</code> file using the same filename and upload it to replace last year’s file on <code>wearecp.org</code>—every printed QR code automatically opens the updated handout.</li>
+    <li>In Step 3, translate again and click <strong>Record all</strong>. Only changed pages are recorded again.</li>
+    <li>In Step 3, download the website files again and replace last year’s copies on <code>wearecp.org</code>. The web page name stays the same from year to year, so printed QR codes keep working.</li>
+    <li>Save a new staff copy and the WAV files in the center’s own files. Any staff member can open the staff copy from Saved Handouts and continue from there.</li>
   </ol>
 
   <h2>08. What Clients See on Phone or Computer</h2>
   <ol>
     <li>Scan the QR code on a paper handout or click the link on <code>wearecp.org</code>.</li>
-    <li>Tap their preferred language from the featured buttons or choose any of the 27 languages.</li>
+    <li>Tap their language. Only languages that are ready appear.</li>
     <li>Open the auto-detected <strong>Contents &amp; Search</strong> menu to browse sections or jump straight to any heading, topic, or word in the handout.</li>
     <li>Tap <strong>Listen &amp; Auto-Turn Pages</strong> (or tap any sentence) with <strong>Follow Along</strong> enabled to watch each sentence and word highlight live as pages turn automatically.</li>
   </ol>
+
+  <h2>10. What to Copy &amp; Where to Paste It</h2>
+  ${COPY_PASTE_GUIDE.map((g) => `<h3>${g.what}</h3><p>${g.copy} ${g.paste}</p>`).join('\n  ')}
+  <h3>Google Apps Script: Code.gs and Index.html (optional)</h3>
+  <p>${APPS_SCRIPT_NOTE}</p>
+  <ol>${APPS_SCRIPT_STEPS.map((step) => `<li>${step}</li>`).join('')}</ol>
 </body>
 </html>`;
 }
@@ -419,7 +432,7 @@ const StaffGuideDoc: React.FC<StaffGuideDocProps> = ({ onNavigateTab }) => {
                     <li>PDF, Word, and Google Doc uploads &amp; sentence diff</li>
                     <li>Offline dictionary / browser translation</li>
                     <li>Cutting or replacing WAV spots with recorded clips</li>
-                    <li>Standalone <code className="font-mono">.html</code> pages, device read-aloud &amp; QR codes</li>
+                    <li>Web pages, saved recordings &amp; QR codes</li>
                   </ul>
                 </div>
               </div>
@@ -470,27 +483,18 @@ const StaffGuideDoc: React.FC<StaffGuideDocProps> = ({ onNavigateTab }) => {
                 <dl className="divide-y divide-zinc-200 dark:divide-zinc-800 border-y border-zinc-200 dark:border-zinc-800 text-sm">
                   <div className="py-3.5 grid grid-cols-1 sm:grid-cols-12 gap-2">
                     <dt className="sm:col-span-4 font-semibold text-zinc-900 dark:text-white">
-                      Hosted Web App (Cloud Run, Vercel, Render, Railway)
+                      In the App
                     </dt>
                     <dd className="sm:col-span-8 text-zinc-600 dark:text-zinc-400 leading-relaxed">
-                      Open your deployment&apos;s <strong>Environment Variables</strong> (or <strong>Secrets</strong>) tab, add a variable named{' '}
-                      <code className="font-mono text-xs text-zinc-900 dark:text-zinc-100 bg-zinc-100 dark:bg-zinc-800 px-1.5 py-0.5 rounded">
-                        GEMINI_API_KEY
-                      </code>
-                      , paste your copied key as the value, and save/redeploy.
+                      At the top of the Handout Pipeline, click <strong>Add key</strong>, paste the key, and click <strong>Test and save</strong>. The key is saved only in that browser, so each staff computer needs it once.
                     </dd>
                   </div>
                   <div className="py-3.5 grid grid-cols-1 sm:grid-cols-12 gap-2">
                     <dt className="sm:col-span-4 font-semibold text-zinc-900 dark:text-white">
-                      Running Locally on a Staff Computer
+                      One Key for Everyone (optional)
                     </dt>
                     <dd className="sm:col-span-8 text-zinc-600 dark:text-zinc-400 leading-relaxed">
-                      In the project folder, copy <code className="font-mono text-xs">.env.example</code> to a new file named{' '}
-                      <code className="font-mono text-xs">.env</code>, set{' '}
-                      <code className="font-mono text-xs text-zinc-900 dark:text-zinc-100 bg-zinc-100 dark:bg-zinc-800 px-1.5 py-0.5 rounded">
-                        GEMINI_API_KEY=&quot;AIza...your-key...&quot;
-                      </code>
-                      , save, and restart the app.
+                      Whoever hosts the app can set <code className="font-mono text-xs">GEMINI_API_KEY</code> on the server instead. Then staff do not need to add one.
                     </dd>
                   </div>
                   <div className="py-3.5 grid grid-cols-1 sm:grid-cols-12 gap-2">
@@ -498,7 +502,7 @@ const StaffGuideDoc: React.FC<StaffGuideDocProps> = ({ onNavigateTab }) => {
                       Privacy &amp; Visitor Access
                     </dt>
                     <dd className="sm:col-span-8 text-zinc-600 dark:text-zinc-400 leading-relaxed">
-                      The API key stays strictly private on the server side—never paste it into a flyer, email, or downloaded{' '}
+                      The API key is never part of a handout or its downloads. Never paste it into a flyer, email, or downloaded{' '}
                       <code className="font-mono text-xs">.html</code> page. Clients scanning QR codes on{' '}
                       <code className="font-mono text-xs">wearecp.org</code> never need a Google account or API key.
                     </dd>
@@ -526,13 +530,16 @@ const StaffGuideDoc: React.FC<StaffGuideDocProps> = ({ onNavigateTab }) => {
                   Signing in saves every handout and revision history to your Firebase cloud library so any team member can reopen and update it next year. Even without signing in, drafts auto-save in your browser.
                 </li>
                 <li>
+                  <strong className="text-zinc-900 dark:text-white">See a finished one first (optional):</strong>{' '}
+                  Click <strong>Open sample page</strong> at the top of the Handout Pipeline. It opens a finished English and Spanish handout and needs no key. Step 4 shows it on an example website.
+                </li>
+                <li>
                   <strong className="text-zinc-900 dark:text-white">Load your handout:</strong>{' '}
                   Upload a <strong>PDF</strong> (recommended whenever you want clients to see the actual designed pages turning as it reads aloud), upload a <strong>Word (.docx)</strong> or text file, paste a shared <strong>Google Docs</strong> link and click <strong>Import</strong>, or paste text directly.
                 </li>
                 <li>
                   <strong className="text-zinc-900 dark:text-white">Name it clearly:</strong>{' '}
-                  Fill in the <strong>Handout Title</strong> and <strong>Year Tag</strong> (for example, <code className="font-mono text-xs">Welcome Guide</code> and <code className="font-mono text-xs">2026</code>). This automatically names your downloadable file{' '}
-                  <code className="font-mono text-xs">welcome-guide-2026.html</code>.
+                  Fill in the <strong>Handout Title</strong> and <strong>Year Tag</strong> (for example, <code className="font-mono text-xs">Welcome Guide</code> and <code className="font-mono text-xs">2026</code>). The web page name in Step 3 leaves the year out, so the same QR code works every year.
                 </li>
                 <li>
                   <strong className="text-zinc-900 dark:text-white">Check translations with Translation Coach:</strong>{' '}
@@ -561,7 +568,7 @@ const StaffGuideDoc: React.FC<StaffGuideDocProps> = ({ onNavigateTab }) => {
                 </h2>
               </div>
               <p className="text-[15px] leading-relaxed text-zinc-700 dark:text-zinc-300">
-                Visitors can always listen using their phone or computer&apos;s built-in voices, and Step 2 lets you attach a warm, consistent studio recording—or patch one specific spot in a previous WAV file without re-recording the whole handout.
+                Step 2 records the original document in a warm, consistent voice. You can also patch one specific spot in a previous WAV file without re-recording the whole handout. Record every other language in Step 3.
               </p>
               <ol className="space-y-3 text-[15px] leading-relaxed text-zinc-700 dark:text-zinc-300 list-decimal pl-5">
                 <li>
@@ -601,30 +608,36 @@ const StaffGuideDoc: React.FC<StaffGuideDocProps> = ({ onNavigateTab }) => {
                 </h2>
               </div>
               <p className="text-[15px] leading-relaxed text-zinc-700 dark:text-zinc-300">
-                As soon as a document is loaded in Step 1, Step 3 automatically compiles a self-contained{' '}
-                <code className="font-mono text-xs bg-zinc-100 dark:bg-zinc-800 px-1.5 py-0.5 rounded">
-                  .html
-                </code>{' '}
-                web page—no manual Google Apps Script copying or deployment needed.
+                Step 3 turns the document into a small web page with saved recordings. Visitors play those recordings, so nothing is generated while they listen and listening costs the center nothing.
               </p>
               <ol className="space-y-3 text-[15px] leading-relaxed text-zinc-700 dark:text-zinc-300 list-decimal pl-5">
                 <li>
-                  <strong className="text-zinc-900 dark:text-white">Choose featured quick-pick languages:</strong>{' '}
-                  Check the language chooser box and select the languages your visitors use most (for example, English, Spanish, White Hmong, Green Hmong, Swahili). All 27 languages remain available in the dropdown.
+                  <strong className="text-zinc-900 dark:text-white">Translate:</strong>{' '}
+                  Click <strong>Translate featured languages</strong>. New handouts start with English and Spanish. Choose more languages at the top of Step 3. Paragraphs already translated in an earlier handout on this computer are reused, so only new wording is sent to Google.
                 </li>
                 <li>
-                  <strong className="text-zinc-900 dark:text-white">Pre-Translate &amp; Bundle Featured Languages (Recommended):</strong>{' '}
-                  Click <strong>Pre-Translate &amp; Bundle Featured Languages into .html</strong>. This embeds verified translations directly inside the single{' '}
-                  <code className="font-mono text-xs">.html</code> file so visitors on phones switch languages instantaneously with zero server delay.
+                  <strong className="text-zinc-900 dark:text-white">Check:</strong>{' '}
+                  The built-in dictionary check marks spots worth a look. With a key, click <strong>Check with AI</strong> to have the translation compared with the original and corrected.
                 </li>
                 <li>
-                  <strong className="text-zinc-900 dark:text-white">Embed Step 2 studio WAV (optional):</strong>{' '}
-                  If you generated or spot-fixed WAV audio in Step 2, check or uncheck <strong>Embed Step 2 studio WAV</strong> depending on whether you want studio audio built into the file or prefer a smaller file that uses device voices.
+                  <strong className="text-zinc-900 dark:text-white">Record:</strong>{' '}
+                  Click <strong>Record all</strong>. Each page is recorded once and saved. To use a person instead, open <strong>Pages</strong> and upload their recording.
                 </li>
                 <li>
-                  <strong className="text-zinc-900 dark:text-white">Test in the live preview &amp; download:</strong>{' '}
-                  Try picking a language, turning pages, listening, and searching directly in the Step 3 preview frame—this is the exact page clients will open. Then click{' '}
-                  <strong>Download .html</strong>.
+                  <strong className="text-zinc-900 dark:text-white">If you add Hmong:</strong>{' '}
+                  Google does not list a Hmong voice. Ask a fluent speaker to read and listen under <strong>Pages</strong>, correct the wording there, and record the changed pages again. Hmong stays off the website until you tick that a fluent speaker has checked it.
+                </li>
+                <li>
+                  <strong className="text-zinc-900 dark:text-white">Set the web page name:</strong>{' '}
+                  The QR code opens this name. Once a QR code is printed, never change it.
+                </li>
+                <li>
+                  <strong className="text-zinc-900 dark:text-white">Download website files:</strong>{' '}
+                  Test the preview, then click <strong>Download website files</strong>. The zip holds the small web page, its compressed recordings, and a note for Webfitters.
+                </li>
+                <li>
+                  <strong className="text-zinc-900 dark:text-white">Keep the originals:</strong>{' '}
+                  Click <strong>Download WAV files</strong> and <strong>Save staff copy</strong>, and keep both in the center&apos;s own files. Never put the staff copy on the website.
                 </li>
               </ol>
               <p className="text-xs text-zinc-500 dark:text-zinc-400">
@@ -662,7 +675,7 @@ const StaffGuideDoc: React.FC<StaffGuideDocProps> = ({ onNavigateTab }) => {
                   </h3>
                   <ol className="text-sm text-zinc-600 dark:text-zinc-400 space-y-1.5 list-decimal pl-4 leading-relaxed">
                     <li>Ask Webfitters once to create a <code className="font-mono text-xs">/handouts/</code> folder on wearecp.org.</li>
-                    <li>Upload your downloaded <code className="font-mono text-xs">.html</code> file there (or email it using Step 4&apos;s ready-made Webfitters note).</li>
+                    <li>Unzip the website files and upload everything inside there, keeping the recordings folder next to the <code className="font-mono text-xs">.html</code> file (or email the zip using Step 4&apos;s ready-made Webfitters note).</li>
                     <li>Download the QR <strong>PNG</strong> or <strong>SVG</strong> and add it to the website page and printed handout.</li>
                   </ol>
                 </div>
@@ -673,7 +686,7 @@ const StaffGuideDoc: React.FC<StaffGuideDocProps> = ({ onNavigateTab }) => {
                   </h3>
                   <ol className="text-sm text-zinc-600 dark:text-zinc-400 space-y-1.5 list-decimal pl-4 leading-relaxed">
                     <li>Create a new page or tab on wearecp.org and add a <strong>Custom HTML</strong> block.</li>
-                    <li>Click <strong>Copy HTML</strong> in Step 3, paste it into the block, and publish the page.</li>
+                    <li>Click <strong>Copy HTML</strong> in Step 3, paste it into the block, and publish the page. The pasted page has no recordings, so use Option A when visitors should be able to listen.</li>
                     <li>Paste the published page link into Step 4&apos;s <strong>exact uploaded page URL</strong> box so the QR code points right to it.</li>
                   </ol>
                 </div>
@@ -709,21 +722,24 @@ const StaffGuideDoc: React.FC<StaffGuideDocProps> = ({ onNavigateTab }) => {
               <ol className="space-y-3 text-[15px] leading-relaxed text-zinc-700 dark:text-zinc-300 list-decimal pl-5">
                 <li>
                   <strong className="text-zinc-900 dark:text-white">Reload last year&apos;s handout:</strong>{' '}
-                  Open <strong>Saved Handouts</strong> in Step 1—or expand <strong>Annual Update &amp; Sentence Diff</strong> and import last year&apos;s downloaded{' '}
-                  <code className="font-mono text-xs">.html</code> file directly.
+                  Open <strong>Saved Handouts</strong> in Step 1. If it was made on another computer, click <strong>Open staff copy</strong> there and choose the file.
                 </li>
                 <li>
                   <strong className="text-zinc-900 dark:text-white">Review sentence-by-sentence changes:</strong>{' '}
                   Use quick Find &amp; Replace (for example, <code className="font-mono text-xs">2026</code> → <code className="font-mono text-xs">2027</code>) or paste the new document text. The diff tool highlights every removed, added, and modified sentence per page so you can cut or accept each change cleanly.
                 </li>
                 <li>
-                  <strong className="text-zinc-900 dark:text-white">Patch only what changed in your WAV:</strong>{' '}
-                  In Step 2, either spot-fix the exact updated word or date inside your previous WAV using the interactive waveform editor, or regenerate audio only on the flagged pages while reusing untouched pages.
+                  <strong className="text-zinc-900 dark:text-white">Record only what changed:</strong>{' '}
+                  In Step 3, translate again and click <strong>Record all</strong>. Unchanged pages keep their translation and recording, so only the changed ones cost anything.
                 </li>
                 <li>
                   <strong className="text-zinc-900 dark:text-white">Replace the file at the same URL:</strong>{' '}
-                  Download the updated <code className="font-mono text-xs">.html</code> file (keep the same filename if you want old printed QR codes to keep working) and upload it to{' '}
-                  <code className="font-mono text-xs">wearecp.org</code>.
+                  In Step 3, download the website files again and replace last year&apos;s copies on{' '}
+                  <code className="font-mono text-xs">wearecp.org</code>. The web page name stays the same from year to year, so printed QR codes keep working.
+                </li>
+                <li>
+                  <strong className="text-zinc-900 dark:text-white">Keep a staff copy:</strong>{' '}
+                  Save a new staff copy and the WAV files in the center&apos;s own files. Any staff member can open the staff copy from Saved Handouts and continue from there.
                 </li>
               </ol>
             </section>
@@ -747,7 +763,7 @@ const StaffGuideDoc: React.FC<StaffGuideDocProps> = ({ onNavigateTab }) => {
                     1. Language Chooser
                   </dt>
                   <dd className="sm:col-span-8 text-zinc-600 dark:text-zinc-400">
-                    Large, tap-friendly quick-pick language buttons appear first, with all 27 languages available in the dropdown—clients can switch languages again anytime.
+                    Large, tap-friendly buttons show each language that is ready. Clients can switch again anytime.
                   </dd>
                 </div>
                 <div className="py-3 grid grid-cols-1 sm:grid-cols-12 gap-2">
@@ -869,7 +885,7 @@ const StaffGuideDoc: React.FC<StaffGuideDocProps> = ({ onNavigateTab }) => {
                       What if my standalone .html file feels too large to upload?
                     </dt>
                     <dd className="text-zinc-600 dark:text-zinc-400 leading-relaxed">
-                      Uncheck <strong>Embed Step 2 studio WAV</strong> in Step 3. Without an embedded WAV recording, the entire interactive page (including bundled translations) is typically only 25–150 KB and still reads aloud smoothly using every phone and computer&apos;s built-in voice.
+                      Turn off <strong>Include audio on the website</strong> in Step 3. Visitors can then read every language but not listen.
                     </dd>
                   </div>
                   <div className="space-y-1">
@@ -892,6 +908,40 @@ const StaffGuideDoc: React.FC<StaffGuideDocProps> = ({ onNavigateTab }) => {
                   </div>
                 </dl>
               </div>
+            </section>
+
+            {/* 10. Copy and paste */}
+            <section
+              id="guide-section-copy-paste"
+              className="scroll-mt-8 pt-10 border-t border-zinc-200 dark:border-zinc-800 space-y-5 max-w-3xl"
+            >
+              <h2 className="text-2xl font-semibold tracking-tight text-zinc-900 dark:text-white">
+                10. What to Copy &amp; Where to Paste It
+              </h2>
+              <dl className="divide-y divide-zinc-200 dark:divide-zinc-800 border-y border-zinc-200 dark:border-zinc-800 text-sm">
+                {COPY_PASTE_GUIDE.map((g) => (
+                  <div key={g.what} className="py-3 grid grid-cols-1 sm:grid-cols-12 gap-2">
+                    <dt className="sm:col-span-4 font-semibold text-zinc-900 dark:text-white">{g.what}</dt>
+                    <dd className="sm:col-span-8 text-zinc-600 dark:text-zinc-400 space-y-1">
+                      <p>
+                        <strong>Copy:</strong> {g.copy}
+                      </p>
+                      <p>
+                        <strong>Paste:</strong> {g.paste}
+                      </p>
+                    </dd>
+                  </div>
+                ))}
+              </dl>
+              <h3 className="text-base font-semibold text-zinc-900 dark:text-white">
+                Google Apps Script: Code.gs and Index.html (optional)
+              </h3>
+              <p className="text-[15px] leading-relaxed text-zinc-700 dark:text-zinc-300">{APPS_SCRIPT_NOTE}</p>
+              <ol className="space-y-2 text-[15px] leading-relaxed text-zinc-700 dark:text-zinc-300 list-decimal pl-5">
+                {APPS_SCRIPT_STEPS.map((step) => (
+                  <li key={step}>{step}</li>
+                ))}
+              </ol>
             </section>
           </article>
         </div>

@@ -555,6 +555,24 @@ export function getGlossaryTranslationForLang(
   return entry.es;
 }
 
+/** Dictionary wording that applies to this text, the center's own entries first. */
+export function dictionaryTermsIn(
+  text: string,
+  lang: DocumentLanguage,
+  customEntries: CustomGlossaryEntry[] = []
+): CustomGlossaryEntry[] {
+  const lower = text.toLowerCase();
+  return [
+    ...customEntries.filter((c) => !c.language || c.language === lang),
+    ...COMMUNITY_GLOSSARY.map((g) => ({
+      source: g.en,
+      target: (g as unknown as Record<string, string | undefined>)[lang] || '',
+    })),
+  ]
+    .filter((t) => t.target && lower.includes(t.source.toLowerCase()))
+    .slice(0, 40);
+}
+
 export function searchOfflineGlossary(
   query: string,
   customEntries: CustomGlossaryEntry[] = []
@@ -690,7 +708,7 @@ export function applySafeAutoFixes(
   }
 
   // 3. Fix missing space after sentence-ending punctuation followed by capitalized sentence
-  const missingSpaceFixed = fixed.replace(/([.!?])([A-ZÁÉÍÓÚÑÀ-ÖØ-Þ])/g, '$1 $2');
+  const missingSpaceFixed = fixed.replace(/([a-zß-öø-ÿ0-9)][.!?])([A-ZÁÉÍÓÚÑÀ-ÖØ-Þ])/g, '$1 $2');
   if (missingSpaceFixed !== fixed) {
     autoFixedNotes.push({
       issueType: 'Auto-Fixed Sentence Break',

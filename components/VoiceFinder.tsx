@@ -17,6 +17,7 @@ import {
   Volume2,
 } from 'lucide-react';
 import { Voice, AiRecommendation } from '../types';
+import { aiRequestHeaders } from '../utils/geminiKey';
 
 interface VoiceFinderProps {
   voices: Voice[];
@@ -282,7 +283,7 @@ const VoiceFinder: React.FC<VoiceFinderProps> = ({
     try {
       const response = await fetch('/api/find-voices', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: aiRequestHeaders(),
         body: JSON.stringify({ query: trimmedQuery.slice(0, 500) }),
       });
       const result = await response.json().catch(() => ({}));
@@ -325,7 +326,7 @@ const VoiceFinder: React.FC<VoiceFinderProps> = ({
       const audioBase64 = await blobToBase64(audioBlob);
       const response = await fetch('/api/match-my-voice', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: aiRequestHeaders(),
         body: JSON.stringify({
           audioBase64,
           mimeType: audioMimeType,

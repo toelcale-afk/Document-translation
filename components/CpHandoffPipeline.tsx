@@ -53,12 +53,14 @@ import {
   Voice,
   VoiceEqSettings,
 } from '../types';
+import { NO_KEY_CODE, aiRequestHeaders } from '../utils/geminiKey';
 import { DOCUMENT_LANGUAGES } from '../utils/languages';
 import { FLAT_EQ_SETTINGS, splitTextIntoChunks } from '../utils/audioProcessing';
 import {
   CustomGlossaryEntry,
   getBrowserTranslatorApi,
   getGlossaryTranslationForLang,
+  dictionaryTermsIn,
   parseCustomGlossaryFile,
   runOfflineLocalTranslator,
   searchOfflineGlossary,
@@ -92,9 +94,12 @@ import {
   listCloudRevisions,
   loadLocalHandouts,
   loadLocalRevisions,
+  publishLiveReaderAudio,
   publishLiveReaderHandout,
   saveHandoutLocally,
   saveHandoutToCloud,
+  saveLocalHandouts,
+  unpublishLiveReaderHandout,
 } from '../utils/handoutStorage';
 import {
   deleteHandoutMediaFromVault,
@@ -103,10 +108,42 @@ import {
 } from '../utils/localAudioVault';
 import {
   blobToBase64DataUrl,
-  buildStandaloneHtmlFilename,
   generateStandaloneHandoutHtml,
 } from '../utils/standaloneHtmlBuilder';
+import {
+  PageRecording,
+  RecordingLang,
+  deleteRecordingsForHandout,
+  loadRecordings,
+  loadTranslations,
+  needsSpeakerCheck,
+  saveRecording,
+  saveTranslation,
+  wavToMp3,
+} from '../utils/recordings';
+import {
+  HandoutSettings,
+  defaultPageName,
+  deleteHandoutSettings,
+  getHandoutSettings,
+  toPageName,
+  updateHandoutSettings,
+} from '../utils/handoutSettings';
+import {
+  buildStaffCopy,
+  buildWavArchive,
+  buildWebsitePackage,
+  readStaffCopy,
+  recordingPath,
+  websiteAudioFolder,
+} from '../utils/handoutPackage';
+import { loadTranslationMemory, translateWithMemory } from '../utils/translationMemory';
 import AiTtsPreview from './AiTtsPreview';
+import { APPS_SCRIPT_STEPS, buildCanvaCodePrompt } from '../utils/copyPasteGuide';
+import { buildWebsitePreviewHtml } from '../utils/websitePreview';
+import { SAMPLE_HANDOUT } from '../utils/sampleHandout';
+import GeminiKeySettings from './GeminiKeySettings';
+import RecordingsPanel from './RecordingsPanel';
 import LiveHandoutReader from './LiveHandoutReader';
 
 interface CpHandoffPipelineProps {
@@ -128,6 +165,41 @@ const SCRIPT_ID_STORAGE_KEY = 'cp_handoff_script_id_v1';
 const WEBAPP_URL_STORAGE_KEY = 'cp_handoff_webapp_url_v1';
 const HOSTED_BASE_URL_STORAGE_KEY = 'cp_handoff_hosted_base_url_v1';
 const DRAFT_DOC_STORAGE_KEY = 'voice_studio_draft_doc_v1';
+const ACTIVE_DRAFT_STORAGE_KEY = 'cp_active_draft_v1';
+
+interface ActiveDraft {
+  id: string;
+  title: string;
+  yearTag: string;
+  language: DocumentLanguage;
+  text: string;
+  pages: string[];
+}
+
+/** Restores the handout that was open, so its recordings still belong to it after a reload. */
+function loadActiveDraft(): ActiveDraft | null {
+  try {
+    const draft = JSON.parse(localStorage.getItem(ACTIVE_DRAFT_STORAGE_KEY) || 'null');
+    return draft && typeof draft.id === 'string' && Array.isArray(draft.pages) ? draft : null;
+  } catch {
+    return null;
+  }
+}
+
+function downloadBlob(blob: Blob, filename: string): void {
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = filename;
+  document.body.appendChild(a);
+  a.click();
+  document.body.removeChild(a);
+  window.setTimeout(() => URL.revokeObjectURL(url), 60_000);
+}
+
+function formatMb(bytes: number): string {
+  return bytes < 100_000 ? 'under 0.1 MB' : `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+}
 const CUSTOM_GLOSSARY_STORAGE_KEY = 'cp_handoff_custom_glossary_v1';
 const MAX_DOC_CHARS = 150000; // ~50 pages (approx. 3,000 chars/page)
 const CHARS_PER_PAGE = 3000;
@@ -307,11 +379,20 @@ const CpHandoffPipeline: React.FC<CpHandoffPipelineProps> = ({
   onSignOut,
 }) => {
   // Saved Handout Library & Auto-Save state
-  const [activeHandoutId, setActiveHandoutId] = useState<string>(() =>
-    generateSafeDocId('handout')
+  const [initialDraft] = useState(loadActiveDraft);
+  const [activeHandoutId, setActiveHandoutId] = useState<string>(
+    () => initialDraft?.id || generateSafeDocId('handout')
   );
+  const [handoutSettings, setHandoutSettings] = useState<HandoutSettings | null>(null);
+  const [recordings, setRecordings] = useState<PageRecording[]>([]);
+  const [includeWebsiteAudio, setIncludeWebsiteAudio] = useState(true);
+  const [packageProgress, setPackageProgress] = useState<string | null>(null);
+  const [packageError, setPackageError] = useState<string | null>(null);
+  const staffCopyInputRef = useRef<HTMLInputElement>(null);
   const [activeHandoutVersion, setActiveHandoutVersion] = useState<number>(1);
-  const [yearTag, setYearTag] = useState<string>(String(new Date().getFullYear()));
+  const [yearTag, setYearTag] = useState<string>(
+    initialDraft?.yearTag || String(new Date().getFullYear())
+  );
   const [savedHandouts, setSavedHandouts] = useState<SavedHandoutRecord[]>(() =>
     loadLocalHandouts()
   );
@@ -324,7 +405,9 @@ const CpHandoffPipeline: React.FC<CpHandoffPipelineProps> = ({
   const [libraryError, setLibraryError] = useState<string | null>(null);
 
   // Step 1: Document Source
-  const [docTitle, setDocTitle] = useState<string>('CP Center Handout');
+  const [docTitle, setDocTitle] = useState<string>(
+    initialDraft?.title || 'CP Center Handout'
+  );
   const [sourceLink, setSourceLink] = useState<string>('');
   const [docText, setDocText] = useState<string>(() => {
     try {
@@ -333,7 +416,9 @@ const CpHandoffPipeline: React.FC<CpHandoffPipelineProps> = ({
       return '';
     }
   });
-  const [docPages, setDocPages] = useState<string[]>([]);
+  const [docPages, setDocPages] = useState<string[]>(() =>
+    initialDraft && initialDraft.text === docText ? initialDraft.pages : []
+  );
   const [docPageImages, setDocPageImages] = useState<string[]>([]);
   const [isImportingDoc, setIsImportingDoc] = useState(false);
   const [importStatus, setImportStatus] = useState<string | null>(null);
@@ -352,7 +437,7 @@ const CpHandoffPipeline: React.FC<CpHandoffPipelineProps> = ({
       'in a natural, warm, expressive human voice with relaxed conversational pacing'
   );
   const [eq, setEq] = useState<VoiceEqSettings>(initialPersonal?.eq || FLAT_EQ_SETTINGS);
-  const [language, setLanguage] = useState<DocumentLanguage>('auto');
+  const [language, setLanguage] = useState<DocumentLanguage>(initialDraft?.language || 'auto');
 
   // Step 3: Apps Script & QR Code
   const [scriptId, setScriptId] = useState<string>(() => {
@@ -391,8 +476,7 @@ const CpHandoffPipeline: React.FC<CpHandoffPipelineProps> = ({
   const [bundleError, setBundleError] = useState<string | null>(null);
   const [copiedStandaloneHtml, setCopiedStandaloneHtml] = useState(false);
   const [isPublishingLive, setIsPublishingLive] = useState(false);
-  const [liveReaderReady, setLiveReaderReady] = useState(false);
-  const [liveSyncLabel, setLiveSyncLabel] = useState<string>('');
+  const [studioAudioUrl, setStudioAudioUrl] = useState<string | null>(null);
   const [liveAudioReady, setLiveAudioReady] = useState(false);
   const [copiedLiveUrl, setCopiedLiveUrl] = useState(false);
   const [customQrValue, setCustomQrValue] = useState<string>('');
@@ -451,13 +535,14 @@ const CpHandoffPipeline: React.FC<CpHandoffPipelineProps> = ({
   const [copiedIframeHtml, setCopiedIframeHtml] = useState(false);
   const [copiedWebfittersNote, setCopiedWebfittersNote] = useState(false);
   const [copiedTargetUrl, setCopiedTargetUrl] = useState(false);
-  const [copiedDocForCanva, setCopiedDocForCanva] = useState(false);
+  const [copiedCanvaPrompt, setCopiedCanvaPrompt] = useState(false);
+  const [copiedDocForCanva, setCopiedDocForCanva] = useState<string | null>(null);
   const [isParsingPdf, setIsParsingPdf] = useState(false);
   const [activeStage, setActiveStage] = useState<1 | 2 | 3 | 4>(1);
   const [webappShowLangPicker, setWebappShowLangPicker] = useState(true);
   const [webappFeaturedLangs, setWebappFeaturedLangs] = useState<
     Exclude<DocumentLanguage, 'auto'>[]
-  >(['en', 'es', 'hmn-white', 'hmn-green', 'sw']);
+  >(['en', 'es']);
 
   // Annual Update & Sentence Diff Finder (next-year updates + changed-page tracking for audio editing)
   const [showAnnualUpdater, setShowAnnualUpdater] = useState(false);
@@ -783,6 +868,42 @@ const CpHandoffPipeline: React.FC<CpHandoffPipelineProps> = ({
     );
   };
 
+  /** Opens a complete copy saved by another staff member. */
+  const handleOpenStaffCopy = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+    setLibraryError(null);
+    try {
+      const copy = await readStaffCopy(file);
+      const mine = loadLocalHandouts().find((h) => h.id === copy.record.id);
+      if (
+        mine &&
+        !window.confirm(
+          `"${mine.title}" is already saved in this browser. Replace it with the version from this file?`
+        )
+      ) {
+        return;
+      }
+      await deleteRecordingsForHandout(copy.record.id);
+      for (const rec of copy.recordings) await saveRecording(rec);
+      for (const t of copy.translations) await saveTranslation(t);
+      await saveHandoutMediaToVault(copy.record.id, { pageImages: copy.pageImages });
+      updateHandoutSettings(copy.record.id, copy.settings);
+      saveLocalHandouts([
+        copy.record,
+        ...loadLocalHandouts().filter((h) => h.id !== copy.record.id),
+      ]);
+      setSavedHandouts((prev) => [copy.record, ...prev.filter((h) => h.id !== copy.record.id)]);
+      setHandoutSettings(copy.settings);
+      setRecordings(copy.recordings);
+      await handleLoadSavedHandout(copy.record);
+      setLibraryNotice(`Opened "${copy.record.title}" with ${copy.recordings.length} recorded pages.`);
+    } catch (err) {
+      setLibraryError(err instanceof Error ? err.message : 'Could not open that staff copy.');
+    }
+  };
+
   const handleStartNewHandout = () => {
     const freshId = generateSafeDocId('handout');
     setActiveHandoutId(freshId);
@@ -802,8 +923,21 @@ const CpHandoffPipeline: React.FC<CpHandoffPipelineProps> = ({
   };
 
   const handleDeleteSavedHandout = async (record: SavedHandoutRecord) => {
+    const settings = await getHandoutSettings(record.id);
+    if (settings.isLive) {
+      try {
+        await unpublishLiveReaderHandout(settings.liveId, settings.editKey, authUser?.uid);
+      } catch {
+        setLibraryError(
+          `"${record.title}" was not deleted because its live page could not be taken offline. Please try again.`
+        );
+        return;
+      }
+    }
     deleteLocalHandout(record.id);
     await deleteHandoutMediaFromVault(record.id);
+    await deleteRecordingsForHandout(record.id);
+    deleteHandoutSettings(record.id);
     if (authUser?.uid && cloudHandoutIds.has(record.id)) {
       await deleteCloudHandout(authUser.uid, record.id).catch(() => {});
       setCloudHandoutIds((prev) => {
@@ -1195,7 +1329,7 @@ const CpHandoffPipeline: React.FC<CpHandoffPipelineProps> = ({
         for (let attempt = 0; attempt < 2; attempt++) {
           res = await fetch('/api/translation-coach', {
             method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
+            headers: aiRequestHeaders(),
             signal: controller.signal,
             body: JSON.stringify({
               sourceText: sections[i],
@@ -1328,7 +1462,7 @@ const CpHandoffPipeline: React.FC<CpHandoffPipelineProps> = ({
       for (let attempt = 0; attempt < 2; attempt++) {
         res = await fetch('/api/translation-coach', {
           method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
+          headers: aiRequestHeaders(),
           signal,
           body: JSON.stringify({
             sourceText: sourceExcerpt,
@@ -1564,11 +1698,46 @@ const CpHandoffPipeline: React.FC<CpHandoffPipelineProps> = ({
     return nodes;
   };
 
-  // Built-in Live Reader URL & instant auto-publish whenever document changes
-  const liveReaderUrl = useMemo(() => {
-    const origin = typeof window !== 'undefined' ? window.location.origin : '';
-    return `${origin}/?reader=${encodeURIComponent(activeHandoutId)}`;
+  // Live page address, derived from this handout's private edit key
+  useEffect(() => {
+    let cancelled = false;
+    setHandoutSettings(null);
+    setRecordings([]);
+    void getHandoutSettings(activeHandoutId).then((settings) => {
+      if (!cancelled) setHandoutSettings(settings);
+    });
+    void loadRecordings(activeHandoutId)
+      .then((list) => {
+        if (!cancelled) setRecordings(list);
+      })
+      .catch(() => {
+        if (!cancelled) setPackageError('Saved recordings could not be opened in this browser.');
+      });
+    return () => {
+      cancelled = true;
+    };
   }, [activeHandoutId]);
+
+  useEffect(() => {
+    try {
+      const draft: ActiveDraft = {
+        id: activeHandoutId,
+        title: docTitle,
+        yearTag,
+        language,
+        text: docText,
+        pages: docPages,
+      };
+      localStorage.setItem(ACTIVE_DRAFT_STORAGE_KEY, JSON.stringify(draft));
+      localStorage.setItem(DRAFT_DOC_STORAGE_KEY, docText);
+    } catch {}
+  }, [activeHandoutId, docTitle, yearTag, language, docText, docPages]);
+
+  const isLive = Boolean(handoutSettings?.isLive);
+  const liveReaderUrl = useMemo(() => {
+    if (!handoutSettings) return '';
+    return `${window.location.origin}/?reader=${encodeURIComponent(handoutSettings.liveId)}`;
+  }, [handoutSettings]);
 
   const livePreviewData = useMemo<PublishedLiveReaderData | null>(() => {
     if (!docText.trim() || effectiveDocPages.length === 0) return null;
@@ -1588,10 +1757,8 @@ const CpHandoffPipeline: React.FC<CpHandoffPipelineProps> = ({
       pageImages: docPageImages,
       versionNumber: activeHandoutVersion,
       updatedAtMs: Date.now(),
-      hasAudio: liveAudioReady,
-      audioUrl: liveAudioReady
-        ? `/api/published-handouts/${encodeURIComponent(activeHandoutId)}/audio`
-        : null,
+      hasAudio: Boolean(studioAudioUrl),
+      audioUrl: studioAudioUrl,
     };
   }, [
     activeHandoutId,
@@ -1608,7 +1775,7 @@ const CpHandoffPipeline: React.FC<CpHandoffPipelineProps> = ({
     effectiveDocPages,
     docPageImages,
     activeHandoutVersion,
-    liveAudioReady,
+    studioAudioUrl,
     docText,
   ]);
 
@@ -1616,84 +1783,51 @@ const CpHandoffPipeline: React.FC<CpHandoffPipelineProps> = ({
     setLiveAudioReady(false);
   }, [activeHandoutId]);
 
-  useEffect(() => {
-    if (!docText.trim() || effectiveDocPages.length === 0) {
-      setLiveReaderReady(false);
-      setIsPublishingLive(false);
-      setLiveSyncLabel('');
-      return;
-    }
+  // Nothing goes online until staff ask for it. Later edits stay private until published again.
+  const [publishedSnapshot, setPublishedSnapshot] = useState<PublishedLiveReaderData | null>(null);
+  const liveSyncLabel = !isLive
+    ? 'Not online'
+    : publishedSnapshot && publishedSnapshot === livePreviewData
+    ? 'Online and up to date'
+    : 'Online, may not include your latest edits';
 
-    let cancelled = false;
+  const handlePublishLive = async () => {
+    if (!livePreviewData || !handoutSettings) return;
     setIsPublishingLive(true);
-    const timer = window.setTimeout(() => {
-      void publishLiveReaderHandout(
-        {
-          id: activeHandoutId,
-          title: docTitle.trim() || 'CP Center Handout',
-          yearTag: yearTag.trim() || String(new Date().getFullYear()),
-          sourceLink: sourceLink.trim(),
-          driveAudioLink: driveAudioLink.trim(),
-          voiceName: selectedVoiceName || 'Zephyr',
-          styleDirection: styleDirection.trim(),
-          language,
-          webappShowLangPicker,
-          webappFeaturedLangs,
-          eq,
-          pages: effectiveDocPages,
-          pageImages: docPageImages,
-          versionNumber: activeHandoutVersion,
-        },
-        {
-          uid: authUser?.uid,
-          emailVerified: authUser?.emailVerified,
-        }
-      )
-        .then((res) => {
-          if (cancelled) return;
-          setLiveReaderReady(true);
-          setIsPublishingLive(false);
-          if (res.syncedToServer && res.syncedToCloud) {
-            setLiveSyncLabel('Live on app + Cloud');
-          } else if (res.syncedToServer) {
-            setLiveSyncLabel('Live on app');
-          } else if (res.syncedToCloud) {
-            setLiveSyncLabel('Live in Cloud');
-          } else {
-            setLiveSyncLabel('Live in this browser');
-          }
-        })
-        .catch(() => {
-          if (cancelled) return;
-          setLiveReaderReady(true);
-          setIsPublishingLive(false);
-          setLiveSyncLabel('Live in this browser');
-        });
-    }, 600);
+    setLibraryError(null);
+    try {
+      const { liveId, editKey } = handoutSettings;
+      const res = await publishLiveReaderHandout(
+        { ...livePreviewData, id: liveId },
+        { editKey, uid: authUser?.uid, emailVerified: authUser?.emailVerified }
+      );
+      if (!res.ok) throw new Error();
+      setHandoutSettings(updateHandoutSettings(activeHandoutId, { isLive: true }));
+      const media = await loadHandoutMediaFromVault(activeHandoutId);
+      if (media?.fullWavBlob && !(await publishLiveReaderAudio(liveId, media.fullWavBlob, editKey))) {
+        setLibraryError('The live page is online, but its recording could not be uploaded.');
+      }
+      setPublishedSnapshot(livePreviewData);
+    } catch {
+      setLibraryError('The live page could not be put online. Please try again.');
+    } finally {
+      setIsPublishingLive(false);
+    }
+  };
 
-    return () => {
-      cancelled = true;
-      window.clearTimeout(timer);
-    };
-  }, [
-    activeHandoutId,
-    docTitle,
-    yearTag,
-    sourceLink,
-    driveAudioLink,
-    selectedVoiceName,
-    styleDirection,
-    language,
-    webappShowLangPicker,
-    webappFeaturedLangs,
-    eq,
-    effectiveDocPages,
-    docPageImages,
-    activeHandoutVersion,
-    docText,
-    authUser?.uid,
-    authUser?.emailVerified,
-  ]);
+  const handleTakeOffline = async () => {
+    if (!handoutSettings) return;
+    setIsPublishingLive(true);
+    setLibraryError(null);
+    try {
+      await unpublishLiveReaderHandout(handoutSettings.liveId, handoutSettings.editKey, authUser?.uid);
+      setHandoutSettings(updateHandoutSettings(activeHandoutId, { isLive: false }));
+    } catch {
+      setLibraryError('The live page could not be taken offline. Please try again.');
+    } finally {
+      setIsPublishingLive(false);
+    }
+  };
 
   // Persist CP website folder URL so staff only enter it once
   useEffect(() => {
@@ -1720,20 +1854,62 @@ const CpHandoffPipeline: React.FC<CpHandoffPipelineProps> = ({
     setThreadError(null);
     setBundleError(null);
     setBundleProgress('');
-  }, [docPagesSignature]);
+
+    // Bring back saved translations whose every page still matches the document.
+    let cancelled = false;
+    void loadTranslations(activeHandoutId)
+      .then((stored) => {
+        if (cancelled) return;
+        const intact = stored.filter(
+          (t) =>
+            t.pages.length === effectiveDocPages.length &&
+            t.pages.every((p, i) => p.source === effectiveDocPages[i])
+        );
+        if (intact.length > 0) {
+          setBundledTranslations((prev) => ({
+            ...Object.fromEntries(intact.map((t) => [t.lang, t.pages.map((p) => p.text)])),
+            ...prev,
+          }));
+        }
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, [docPagesSignature, activeHandoutId]);
+
+  // Runs only when translations change: the pages they belong to are the ones on screen then.
+  useEffect(() => {
+    for (const [lang, pages] of Object.entries(bundledTranslations)) {
+      if (pages.length !== effectiveDocPages.length) continue;
+      void saveTranslation({
+        handoutId: activeHandoutId,
+        lang,
+        pages: pages.map((text, i) => ({ source: effectiveDocPages[i], text })),
+      }).catch(() => {});
+    }
+  }, [bundledTranslations]);
 
   // Load studio WAV blob + pageRanges from IndexedDB vault to embed inside standalone .html
   useEffect(() => {
     let cancelled = false;
+    let studioUrl = '';
+    setStudioAudioUrl(null);
     void loadHandoutMediaFromVault(activeHandoutId)
       .then(async (saved) => {
         if (cancelled) return;
         setEmbeddedPageRanges(saved?.pageRanges || []);
-        if (saved?.fullWavBlob && saved.fullWavBlob.size <= 8.5 * 1024 * 1024) {
-          const dataUrl = await blobToBase64DataUrl(saved.fullWavBlob);
+        if (saved?.fullWavBlob) {
+          studioUrl = URL.createObjectURL(saved.fullWavBlob);
+          setStudioAudioUrl(studioUrl);
+        }
+        const mp3 = saved?.fullWavBlob ? await wavToMp3(saved.fullWavBlob) : null;
+        if (cancelled) return;
+        if (mp3 && mp3.size <= 8.5 * 1024 * 1024) {
+          const dataUrl = await blobToBase64DataUrl(mp3);
           if (!cancelled) {
             setEmbeddedAudioDataUrl(dataUrl);
-            setEmbeddedAudioSizeMb(Math.round((saved.fullWavBlob.size / (1024 * 1024)) * 10) / 10);
+            setEmbeddedAudioSizeMb(Math.round((mp3.size / (1024 * 1024)) * 10) / 10);
           }
         } else {
           setEmbeddedAudioDataUrl(null);
@@ -1749,13 +1925,88 @@ const CpHandoffPipeline: React.FC<CpHandoffPipelineProps> = ({
       });
     return () => {
       cancelled = true;
+      if (studioUrl) URL.revokeObjectURL(studioUrl);
     };
   }, [activeHandoutId, liveAudioReady]);
 
-  const standaloneFilename = useMemo(
-    () => buildStandaloneHtmlFilename(docTitle, yearTag),
-    [docTitle, yearTag]
+  // The QR code points at this name, so it leaves out the year and is fixed after the first download.
+  const pageName = handoutSettings?.pageName || defaultPageName(docTitle);
+  const standaloneFilename = `${pageName}.html`;
+  const [pageNameDraft, setPageNameDraft] = useState<string | null>(null);
+
+  const commitPageName = () => {
+    const next = toPageName(pageNameDraft || '');
+    setPageNameDraft(null);
+    if (next && next !== pageName) {
+      setHandoutSettings(updateHandoutSettings(activeHandoutId, { pageName: next }));
+    }
+  };
+
+  const sourceLang: RecordingLang = language === 'auto' ? 'en' : language;
+  const pagesByLang = useMemo(
+    () =>
+      [sourceLang, ...webappFeaturedLangs.filter((l) => l !== sourceLang)].map((lang) => ({
+        lang,
+        pages: lang === sourceLang ? effectiveDocPages : bundledTranslations[lang] || null,
+      })),
+    [sourceLang, webappFeaturedLangs, effectiveDocPages, bundledTranslations]
   );
+
+  // Languages Google lists no voice for stay off the website until a speaker has checked them.
+  const checkedLangs = handoutSettings?.checkedLangs || [];
+  const isOnWebsite = (lang: string) =>
+    lang === sourceLang || !needsSpeakerCheck(lang) || checkedLangs.includes(lang);
+  const websiteTranslations = useMemo(
+    () => Object.fromEntries(Object.entries(bundledTranslations).filter(([lang]) => isOnWebsite(lang))),
+    [bundledTranslations, sourceLang, handoutSettings]
+  );
+
+  const setLangChecked = (lang: RecordingLang, checked: boolean) => {
+    const next = checkedLangs.filter((l) => l !== lang);
+    setHandoutSettings(
+      updateHandoutSettings(activeHandoutId, { checkedLangs: checked ? [...next, lang] : next })
+    );
+  };
+
+  const handleEditTranslation = (lang: RecordingLang, page: number, text: string) => {
+    setBundledTranslations((prev) => ({
+      ...prev,
+      [lang]: prev[lang].map((t, i) => (i === page ? text : t)),
+    }));
+  };
+
+  // Only recordings that still match the words on the page are given to visitors.
+  const currentRecordings = useMemo(
+    () =>
+      recordings.filter(
+        (rec) =>
+          pagesByLang.find((l) => l.lang === rec.lang)?.pages?.[rec.page]?.trim() === rec.text
+      ),
+    [recordings, pagesByLang]
+  );
+  const websiteReadyRecordings = currentRecordings.filter((rec) => isOnWebsite(rec.lang));
+  const missingRecordings = pagesByLang
+    .filter(({ lang, pages }) => pages && isOnWebsite(lang))
+    .map(({ lang, pages }) => ({
+      lang,
+      total: (pages || effectiveDocPages).filter((p) => p.trim()).length,
+      done: currentRecordings.filter((rec) => rec.lang === lang).length,
+    }))
+    .filter((l) => l.done < l.total);
+
+  const websiteRecordings = useMemo(() => {
+    if (!includeWebsiteAudio) return {};
+    const byLang: Record<string, Array<{ src: string; spans: PageRecording['spans'] } | null>> = {};
+    for (const rec of websiteReadyRecordings) {
+      byLang[rec.lang] ||= effectiveDocPages.map(() => null);
+      byLang[rec.lang][rec.page] = {
+        src: recordingPath(websiteAudioFolder(pageName), rec.lang, rec.page, 'mp3'),
+        spans: rec.spans,
+      };
+    }
+    return byLang;
+  }, [includeWebsiteAudio, currentRecordings, effectiveDocPages, pageName, handoutSettings]);
+  const sourceIsRecorded = currentRecordings.some((rec) => rec.lang === sourceLang);
 
   const computedHostedHtmlUrl = useMemo(() => {
     const exact = hostedExactHtmlUrl.trim();
@@ -1780,8 +2031,10 @@ const CpHandoffPipeline: React.FC<CpHandoffPipelineProps> = ({
       webappFeaturedLangs,
       pages: effectiveDocPages,
       pageImages: docPageImages,
-      bundledTranslations,
-      embeddedAudioDataUrl: embedAudioInHtml ? embeddedAudioDataUrl : null,
+      bundledTranslations: websiteTranslations,
+      recordings: websiteRecordings,
+      embeddedAudioDataUrl:
+        includeWebsiteAudio && embedAudioInHtml && !sourceIsRecorded ? embeddedAudioDataUrl : null,
       pageRanges: embeddedPageRanges,
       caption,
     });
@@ -1796,13 +2049,24 @@ const CpHandoffPipeline: React.FC<CpHandoffPipelineProps> = ({
     webappFeaturedLangs,
     effectiveDocPages,
     docPageImages,
-    bundledTranslations,
+    websiteTranslations,
+    websiteRecordings,
+    includeWebsiteAudio,
+    sourceIsRecorded,
     embedAudioInHtml,
     embeddedAudioDataUrl,
     embeddedPageRanges,
     caption,
     docText,
   ]);
+
+  const websitePreviewHtml = useMemo(
+    () =>
+      standaloneHtml
+        ? buildWebsitePreviewHtml(docTitle.trim() || 'CP Center Handout', pageName, standaloneHtml)
+        : '',
+    [standaloneHtml, docTitle, pageName]
+  );
 
   const standaloneHtmlSizeLabel = useMemo(() => {
     if (!standaloneHtml) return '';
@@ -1811,24 +2075,56 @@ const CpHandoffPipeline: React.FC<CpHandoffPipelineProps> = ({
     return `${Math.max(1, Math.round(bytes / 1024))} KB`;
   }, [standaloneHtml]);
 
-  const handleDownloadStandaloneHtml = () => {
-    if (!standaloneHtml) return;
-    const blob = new Blob([standaloneHtml], { type: 'text/html;charset=utf-8' });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = standaloneFilename;
-    document.body.appendChild(a);
-    a.click();
-    document.body.removeChild(a);
-    window.setTimeout(() => URL.revokeObjectURL(url), 1500);
-    if (docText.trim()) {
-      void handleSaveCurrentHandout({
-        silent: true,
-        summary: `Exported standalone web page ${standaloneFilename} (${yearTag})`,
-      });
+  const runPackaging = async (label: string, work: () => Promise<void>) => {
+    setPackageError(null);
+    setPackageProgress(label);
+    try {
+      await work();
+    } catch {
+      setPackageError('That file could not be prepared. Please try again.');
+    } finally {
+      setPackageProgress(null);
     }
   };
+
+  const handleDownloadWebsiteFiles = () =>
+    runPackaging('Preparing website files…', async () => {
+      if (!standaloneHtml) return;
+      const zip = await buildWebsitePackage(
+        pageName,
+        standaloneHtml,
+        includeWebsiteAudio ? websiteReadyRecordings : [],
+        (done, total) => setPackageProgress(`Compressing recording ${done + 1} of ${total}…`)
+      );
+      downloadBlob(zip, `${pageName}-website.zip`);
+      setHandoutSettings(updateHandoutSettings(activeHandoutId, { pageName }));
+      await handleSaveCurrentHandout({
+        silent: true,
+        summary: `Downloaded website files for ${standaloneFilename} (${yearTag})`,
+      });
+    });
+
+  const handleDownloadWavs = () =>
+    runPackaging('Preparing WAV files…', async () => {
+      downloadBlob(await buildWavArchive(pageName, currentRecordings), `${pageName}-wav-files.zip`);
+    });
+
+  const handleSaveStaffCopy = () =>
+    runPackaging('Preparing staff copy…', async () => {
+      await handleSaveCurrentHandout({ silent: true, summary: `Saved staff copy (${yearTag})` });
+      const record = loadLocalHandouts().find((h) => h.id === activeHandoutId);
+      if (!record) throw new Error('Handout was not saved');
+      const settings = updateHandoutSettings(activeHandoutId, { pageName });
+      setHandoutSettings(settings);
+      const copy = await buildStaffCopy({
+        record,
+        settings,
+        pageImages: docPageImages,
+        recordings: currentRecordings,
+        translations: await loadTranslations(activeHandoutId),
+      });
+      downloadBlob(copy, `${pageName}-staff-copy.zip`);
+    });
 
   const handleCopyStandaloneHtml = async () => {
     if (!standaloneHtml) return;
@@ -1837,66 +2133,120 @@ const CpHandoffPipeline: React.FC<CpHandoffPipelineProps> = ({
       setCopiedStandaloneHtml(true);
       window.setTimeout(() => setCopiedStandaloneHtml(false), 2000);
     } else {
-      setLibraryError('Clipboard access was blocked. Use Download .html instead.');
+      setLibraryError('Clipboard access was blocked. Use Download website files instead.');
     }
   };
 
-  const handleBundleFeaturedLanguages = async () => {
-    if (!docText.trim() || effectiveDocPages.length === 0 || isBundlingTranslations) return;
-    const sourceCode = language === 'auto' ? 'en' : language;
-    const targets = webappFeaturedLangs.filter(
-      (code) => code !== sourceCode && !bundledTranslations[code]
-    );
-    if (targets.length === 0) {
-      setBundleProgress('All featured languages are already bundled inside your .html file.');
-      return;
+  const requestTranslation = async (text: string, langCode: RecordingLang): Promise<string> => {
+    const res = await fetch('/api/translate-document', {
+      method: 'POST',
+      headers: aiRequestHeaders(),
+      body: JSON.stringify({
+        text,
+        targetLanguage: langCode,
+        terms: dictionaryTermsIn(text, langCode, customGlossary),
+      }),
+    });
+    const payload = await res.json().catch(() => ({}));
+    if (payload?.code === NO_KEY_CODE && sourceLang === 'en') {
+      // Chrome can translate on the computer itself. Dictionary-only output is not a translation.
+      const local = await runOfflineLocalTranslator({
+        sourceText: text,
+        existingTranslation: '',
+        targetLanguage: langCode,
+        customEntries: customGlossary,
+        onProgress: setBundleProgress,
+      });
+      if (local.engineUsed === 'chrome-on-device') return local.improvedTranslation;
     }
+    if (!res.ok || typeof payload?.translatedText !== 'string') {
+      throw new Error(payload?.error || 'Translation did not finish. Please try again.');
+    }
+    return payload.translatedText.trim();
+  };
 
+  /** Translates into one language, paying only for paragraphs that no saved handout already has. */
+  const translateLanguage = async (langCode: RecordingLang): Promise<string[]> => {
+    const label = DOCUMENT_LANGUAGES.find((l) => l.value === langCode)?.label.split(' (')[0] || langCode;
+    const memory = await loadTranslationMemory(langCode, activeHandoutId).catch(
+      () => new Map<string, string>()
+    );
+    const translated: string[] = [];
+    let usedAi = false;
+    for (const [i, page] of effectiveDocPages.entries()) {
+      const result = await translateWithMemory(page, memory, (text) => {
+        usedAi = true;
+        setBundleProgress(`Translating ${label}, page ${i + 1} of ${effectiveDocPages.length}…`);
+        return requestTranslation(text, langCode);
+      });
+      translated.push(result);
+    }
+    setBundledTranslations((prev) => ({ ...prev, [langCode]: translated }));
+    // New machine wording has not been seen by the speaker who approved the old version.
+    if (usedAi && checkedLangs.includes(langCode)) setLangChecked(langCode, false);
+    return translated;
+  };
+
+  /** Asks Gemini to compare a finished translation with the original and correct it, page by page. */
+  const checkTranslationWithAi = async (lang: RecordingLang): Promise<TranslationCoachNote[]> => {
+    const pages = [...(bundledTranslations[lang] || [])];
+    const notes: TranslationCoachNote[] = [];
+    let changed = false;
+    try {
+      for (const [i, source] of effectiveDocPages.entries()) {
+        if (!source.trim() || !pages[i]?.trim()) continue;
+        setBundleProgress(`Checking page ${i + 1} of ${effectiveDocPages.length}…`);
+        const res = await fetch('/api/translation-coach', {
+          method: 'POST',
+          headers: aiRequestHeaders(),
+          body: JSON.stringify({
+            sourceText: source,
+            existingTranslation: pages[i],
+            targetLanguage: lang,
+            docContext: coachDocType,
+          }),
+        });
+        const checked = await res.json().catch(() => ({}));
+        if (!res.ok || !checked?.improvedTranslation) {
+          throw new Error(checked?.error || 'The check did not finish. Please try again.');
+        }
+        if (checked.improvedTranslation !== pages[i].trim()) {
+          pages[i] = checked.improvedTranslation;
+          changed = true;
+        }
+        notes.push(...checked.changeNotes);
+      }
+      return notes;
+    } finally {
+      setBundleProgress('');
+      if (changed) {
+        setBundledTranslations((prev) => ({ ...prev, [lang]: pages }));
+        if (checkedLangs.includes(lang)) setLangChecked(lang, false);
+      }
+    }
+  };
+
+  const translateLanguages = async (langs: RecordingLang[]): Promise<string[] | null> => {
     setIsBundlingTranslations(true);
     setBundleError(null);
-    const nextBundled: Record<string, string[]> = { ...bundledTranslations };
-
+    let last: string[] | null = null;
     try {
-      for (let tIdx = 0; tIdx < targets.length; tIdx++) {
-        const langCode = targets[tIdx];
-        const langLabel =
-          DOCUMENT_LANGUAGES.find((l) => l.value === langCode)?.label.split(' (')[0] || langCode;
-        const translatedPages: string[] = [];
-
-        for (let pIdx = 0; pIdx < effectiveDocPages.length; pIdx++) {
-          setBundleProgress(
-            `Translating ${langLabel} (${tIdx + 1}/${targets.length}) · Page ${pIdx + 1}/${effectiveDocPages.length}…`
-          );
-          const res = await fetch('/api/translate-document', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({
-              text: effectiveDocPages[pIdx],
-              targetLanguage: langCode,
-            }),
-          });
-          const payload = await res.json().catch(() => ({}));
-          if (!res.ok || typeof payload?.translatedText !== 'string') {
-            throw new Error(payload?.error || `Could not translate into ${langLabel}.`);
-          }
-          translatedPages.push(payload.translatedText.trim());
-        }
-        nextBundled[langCode] = translatedPages;
-        setBundledTranslations({ ...nextBundled });
-      }
-      setBundleProgress(
-        `Bundled ${Object.keys(nextBundled).length} translated ${
-          Object.keys(nextBundled).length === 1 ? 'language' : 'languages'
-        } right inside ${standaloneFilename} — visitors switch languages instantaneously with no server needed.`
-      );
+      for (const lang of langs) last = await translateLanguage(lang);
+      setBundleProgress('Translations are ready. Have a fluent speaker check them before you publish.');
+      return last;
     } catch (err) {
-      setBundleError(
-        err instanceof Error ? err.message : 'Could not bundle all featured languages right now.'
-      );
+      setBundleProgress('');
+      setBundleError(err instanceof Error ? err.message : 'Translation did not finish. Please try again.');
+      return null;
     } finally {
       setIsBundlingTranslations(false);
     }
   };
+
+  const handleBundleFeaturedLanguages = () =>
+    translateLanguages(
+      webappFeaturedLangs.filter((code) => code !== sourceLang && !bundledTranslations[code])
+    );
 
   const toggleSentenceTag = (change: TaggedSentenceChange) => {
     setSentenceTagMeta((prev) => {
@@ -1932,7 +2282,7 @@ const CpHandoffPipeline: React.FC<CpHandoffPipelineProps> = ({
     try {
       const res = await fetch('/api/translate-document', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: aiRequestHeaders(),
         body: JSON.stringify({
           text: sourceText,
           targetLanguage: targetLangCode,
@@ -2248,7 +2598,9 @@ const CpHandoffPipeline: React.FC<CpHandoffPipelineProps> = ({
       '',
       `Could you please publish our self-contained accessible handout ("${title}", Language: ${langLabel}) to our website?`,
       '',
-      `1. Upload the attached standalone HTML file: ${standaloneFilename}`,
+      `1. Unzip the attached ${pageName}-website.zip and upload what is inside, keeping the names and the folder as they are: ${standaloneFilename}${
+        Object.keys(websiteRecordings).length > 0 ? ` and the folder ${websiteAudioFolder(pageName)}` : ''
+      }`,
       `   Target URL: ${targetLine}`,
       ...(safeSource ? [`   Source Document URL: ${safeSource}`] : []),
       ...changeLines,
@@ -2261,7 +2613,7 @@ const CpHandoffPipeline: React.FC<CpHandoffPipelineProps> = ({
       '--- OPTION 2: Embedded Handout Reader (WordPress Custom HTML Block) ---',
       webfittersIframeHtml,
       '',
-      'Note: The attached .html file is 100% self-contained — it works directly on any phone or computer with no external scripts or logins required.',
+      'Note: If a copy of this handout is already on the site, please replace it and keep the same file name so printed QR codes keep working.',
       '',
       'Thank you!',
     ].join('\n');
@@ -2274,6 +2626,8 @@ const CpHandoffPipeline: React.FC<CpHandoffPipelineProps> = ({
     sourceLink,
     websiteEmbedHtml,
     webfittersIframeHtml,
+    pageName,
+    websiteRecordings,
     selectedTaggedChanges,
     threadedLangCodes,
     sentenceTagMeta,
@@ -2728,7 +3082,7 @@ function translateDocument(targetLangCode) {
       var aiBatches = buildBatches_(markedPages, 8500);
       var translatedAiParts = [];
       var geminiUrl =
-        'https://generativelanguage.googleapis.com/v1beta/models/gemini-helium:generateContent?key=' +
+        'https://generativelanguage.googleapis.com/v1beta/models/gemini-3.6-flash:generateContent?key=' +
         encodeURIComponent(apiKey);
 
       for (var c = 0; c < aiBatches.length; c++) {
@@ -2921,7 +3275,7 @@ function askDocumentAi(question, selectedPassage, targetLangCode) {
   ].join('\\n');
 
   var url =
-    'https://generativelanguage.googleapis.com/v1beta/models/gemini-helium:generateContent?key=' +
+    'https://generativelanguage.googleapis.com/v1beta/models/gemini-3.6-flash:generateContent?key=' +
     encodeURIComponent(apiKey);
 
   var res = UrlFetchApp.fetch(url, {
@@ -3013,7 +3367,7 @@ function askGoogleGroundedAi(question, selectedPassage, targetLangCode) {
   ].join('\\n');
 
   var url =
-    'https://generativelanguage.googleapis.com/v1beta/models/gemini-helium:generateContent?key=' +
+    'https://generativelanguage.googleapis.com/v1beta/models/gemini-3.6-flash:generateContent?key=' +
     encodeURIComponent(apiKey);
 
   var res = UrlFetchApp.fetch(url, {
@@ -3105,9 +3459,8 @@ function getAudioPayload(customText, targetLangCode) {
   if (HANDOFF_CONFIG.styleCue) {
     directions.push(HANDOFF_CONFIG.styleCue);
   }
-  const prompt = directions.length
-    ? 'Say clearly ' + directions.join(', ') + ': ' + text
-    : text;
+  const spokenPart = { text: text };
+  if (directions.length) spokenPart.speech_metadata = { style: directions.join(', ') };
 
   const url =
     'https://generativelanguage.googleapis.com/v1beta/models/gemini-3.8-flash-tts:generateContent?key=' +
@@ -3117,7 +3470,7 @@ function getAudioPayload(customText, targetLangCode) {
     method: 'post',
     contentType: 'application/json',
     payload: JSON.stringify({
-      contents: [{ parts: [{ text: prompt }] }],
+      contents: [{ role: 'user', parts: [spokenPart] }],
       generationConfig: {
         responseModalities: ['AUDIO'],
         speechConfig: {
@@ -3854,9 +4207,6 @@ function getAudioPayload(customText, targetLangCode) {
           }
           player.style.display = 'none';
         }
-        if (window.speechSynthesis) {
-          try { window.speechSynthesis.cancel(); } catch (e2) {}
-        }
         document.getElementById('visualCaptionBar').style.display = 'none';
         document.getElementById('status').textContent = '';
         updatePlayButtonLabel();
@@ -4198,30 +4548,11 @@ function getAudioPayload(customText, targetLangCode) {
         }
       }
 
-      function speakSegmentWithBrowser(textToSpeak, onFinished, runId) {
-        var status = document.getElementById('status');
-        if (!window.speechSynthesis || typeof SpeechSynthesisUtterance === 'undefined') {
-          status.textContent = 'Browser voice is unavailable here. Add GEMINI_API_KEY in Script Properties for studio audio.';
-          stopAllAudio();
-          return;
-        }
-        try { window.speechSynthesis.cancel(); } catch (e) {}
-        var lang = getLangByCode(currentLangCode);
-        var utterance = new SpeechSynthesisUtterance(String(textToSpeak || '').slice(0, 3800));
-        if (lang && lang.bcp47) utterance.lang = lang.bcp47;
-        utterance.rate = 0.96;
-        utterance.onend = function() {
-          if (runId !== readingRunId || !isReadingThrough) return;
-          onFinished();
-        };
-        utterance.onerror = function() {
-          if (runId !== readingRunId || !isReadingThrough) return;
-          onFinished();
-        };
-        status.textContent =
-          'Reading Page ' + (activeReadPageIdx + 1) + ' of ' + getTotalPagesCount() +
-          (lang ? ' (' + lang.label.split(' (')[0] + ')' : '') + '…';
-        window.speechSynthesis.speak(utterance);
+      // A robotic device voice is never used, so a missing recording is reported instead.
+      function reportMissingVoice() {
+        stopAllAudio();
+        document.getElementById('status').textContent =
+          'Audio is not available right now. You can still read every page.';
       }
 
       function advanceAfterSegment(pageIdx, paraIdx, runId) {
@@ -4347,27 +4678,15 @@ function getAudioPayload(customText, targetLangCode) {
               advanceAfterSegment(pos.pageIdx, pos.paraIdx, runId);
             };
             player.onerror = function() {
-              speakSegmentWithBrowser(
-                segText,
-                function() { advanceAfterSegment(pos.pageIdx, pos.paraIdx, runId); },
-                runId
-              );
+              reportMissingVoice();
             };
             player.src = 'data:' + res.mimeType + ';base64,' + res.audioBase64;
             player.play().catch(function() {
-              speakSegmentWithBrowser(
-                segText,
-                function() { advanceAfterSegment(pos.pageIdx, pos.paraIdx, runId); },
-                runId
-              );
+              reportMissingVoice();
             });
             prefetchNextSegment(pos.pageIdx, pos.paraIdx);
           } else {
-            speakSegmentWithBrowser(
-              segText,
-              function() { advanceAfterSegment(pos.pageIdx, pos.paraIdx, runId); },
-              runId
-            );
+            reportMissingVoice();
           }
         });
       }
@@ -4502,9 +4821,6 @@ function getAudioPayload(customText, targetLangCode) {
           activeReadParaIdx = savedPara;
           if (!player.paused) {
             try { player.pause(); } catch (e) {}
-          }
-          if (window.speechSynthesis) {
-            try { window.speechSynthesis.cancel(); } catch (e2) {}
           }
           document.getElementById('status').textContent = 'Paused on Page ' + (currentPageIdx + 1) + '.';
           updatePlayButtonLabel();
@@ -4714,12 +5030,7 @@ function getAudioPayload(customText, targetLangCode) {
         var player = document.getElementById('player');
         stopAllAudio();
         if (!hasGas) {
-          if (window.speechSynthesis && typeof SpeechSynthesisUtterance !== 'undefined') {
-            var uLocal = new SpeechSynthesisUtterance(lastAnswer.slice(0, 3500));
-            var lLocal = getLangByCode(currentLangCode);
-            if (lLocal && lLocal.bcp47) uLocal.lang = lLocal.bcp47;
-            window.speechSynthesis.speak(uLocal);
-          }
+          reportMissingVoice();
           return;
         }
         btn.disabled = true;
@@ -4735,12 +5046,7 @@ function getAudioPayload(customText, targetLangCode) {
           .withFailureHandler(function() {
             btn.disabled = false;
             btn.textContent = 'Read Answer Aloud';
-            if (window.speechSynthesis && typeof SpeechSynthesisUtterance !== 'undefined') {
-              var u = new SpeechSynthesisUtterance(lastAnswer.slice(0, 3500));
-              var lang = getLangByCode(currentLangCode);
-              if (lang && lang.bcp47) u.lang = lang.bcp47;
-              window.speechSynthesis.speak(u);
-            }
+            reportMissingVoice();
           })
           .getAudioPayload(lastAnswer, currentLangCode);
       }
@@ -5433,6 +5739,27 @@ function getAudioPayload(customText, targetLangCode) {
     }
   };
 
+  const handleCopyCanvaPrompt = async () => {
+    const copied = await copyTextSafely(
+      buildCanvaCodePrompt(
+        docTitle.trim() || 'CP Center Handout',
+        safeWebsiteHref,
+        pagesByLang
+          .filter((l) => l.pages && isOnWebsite(l.lang))
+          .map(({ lang }) => ({
+            code: lang,
+            name: DOCUMENT_LANGUAGES.find((l) => l.value === lang)?.label || lang,
+          }))
+      )
+    );
+    if (!copied) {
+      setQrError('Could not copy the prompt.');
+      return;
+    }
+    setCopiedCanvaPrompt(true);
+    window.setTimeout(() => setCopiedCanvaPrompt(false), 2000);
+  };
+
   const handleCopyTargetUrl = async () => {
     if (!safeWebsiteHref) return;
     const copied = await copyTextSafely(safeWebsiteHref);
@@ -5454,12 +5781,13 @@ function getAudioPayload(customText, targetLangCode) {
     }
   };
 
-  const handleCopyDocTextForCanva = async () => {
+  const handleCopyDocTextForCanva = async (lang: RecordingLang) => {
+    const docText = (pagesByLang.find((l) => l.lang === lang)?.pages || []).join('\n\n');
     if (!docText.trim()) return;
     const copied = await copyTextSafely(docText.trim());
     if (copied) {
-      setCopiedDocForCanva(true);
-      window.setTimeout(() => setCopiedDocForCanva(false), 2000);
+      setCopiedDocForCanva(lang);
+      window.setTimeout(() => setCopiedDocForCanva(null), 2000);
     } else {
       setQrError('Could not copy document text to clipboard.');
     }
@@ -5504,22 +5832,38 @@ function getAudioPayload(customText, targetLangCode) {
     window.setTimeout(() => setCopiedCode(null), 2000);
   };
 
-  const handleLoadSampleTemplate = () => {
-    const sampleText =
-      'Welcome to the CP Center! Our drop-in resource desk is open Monday through Friday from 8:30 AM to 4:30 PM. Scan this handout anytime to listen to updates, schedule changes, and support services in your preferred language.';
-    setDocTitle('CP Center Welcome & Hours');
-    setSourceLink('https://docs.google.com/document/d/1CPCenterSampleWelcomeGuide2026/edit');
-    setDocText(sampleText);
-    setDocPages([sampleText]);
-    setDocPageImages([]);
-    setCaption('Scan to listen & read — CP Center');
+  const handleOpenSample = async () => {
+    // Keep whatever is open now before the sample takes its place.
+    if (docText.trim() && activeHandoutId !== SAMPLE_HANDOUT.id) {
+      await handleSaveCurrentHandout({ silent: true, summary: 'Saved before opening the sample' });
+    }
+    await saveTranslation({
+      handoutId: SAMPLE_HANDOUT.id,
+      lang: 'es',
+      pages: SAMPLE_HANDOUT.pages.map((p) => ({ source: p.en, text: p.es })),
+    }).catch(() => {});
+    const pages = SAMPLE_HANDOUT.pages.map((p) => p.en);
+    handleStartNewHandout();
+    setActiveHandoutId(SAMPLE_HANDOUT.id);
+    setDocTitle(SAMPLE_HANDOUT.title);
+    setCaption(SAMPLE_HANDOUT.caption);
+    setDocPages(pages);
+    setDocText(pages.join('\n\n'));
+    setLanguage('en');
+    setWebappFeaturedLangs(['en', 'es']);
+    setWebappShowLangPicker(true);
     setImportError(null);
-    setImportStatus('Loaded sample handout template. Replace the link and text with your real document.');
+    setImportStatus(null);
+    setStep3Mode('html');
+    setLibraryNotice(
+      'This is a finished sample in English and Spanish. Try it in the preview below, or see it on an example website in Step 4. To hear it, add your Google key and click Record all.'
+    );
+    goToStage(3);
   };
 
   const step1Done = docText.trim().length > 0 || sourceLink.trim().length > 0;
   const step2Done = Boolean(selectedVoiceName);
-  const step3Done = Boolean(docText.trim() && (liveReaderReady || !isPublishingLive)) || (hasCopiedCodeGs && hasCopiedIndexHtml);
+  const step3Done = Boolean(docText.trim() && standaloneHtml) || (hasCopiedCodeGs && hasCopiedIndexHtml);
   const step4Done = Boolean(qrDataUrl);
 
   const cleanScriptId = scriptId.trim();
@@ -5567,8 +5911,10 @@ function getAudioPayload(customText, targetLangCode) {
       detail: !docText.trim()
         ? 'Auto-built on add'
         : isPublishingLive
-        ? 'Updating live page…'
-        : liveSyncLabel || 'Live & ready',
+        ? 'Working…'
+        : isLive
+        ? liveSyncLabel
+        : 'Website files ready',
       done: step3Done,
     },
     {
@@ -5669,13 +6015,15 @@ function getAudioPayload(customText, targetLangCode) {
 
             <button
               type="button"
-              onClick={handleLoadSampleTemplate}
+              onClick={() => void handleOpenSample()}
               className="px-3 py-2 rounded-lg border border-zinc-200 dark:border-zinc-800 bg-white dark:bg-zinc-900 hover:bg-zinc-50 dark:hover:bg-zinc-800 text-xs font-medium text-zinc-600 dark:text-zinc-300 transition-colors whitespace-nowrap"
             >
-              Sample
+              Open sample page
             </button>
           </div>
         </div>
+
+        <GeminiKeySettings />
 
         {(libraryNotice || libraryError || authError) && (
           <div
@@ -5721,6 +6069,22 @@ function getAudioPayload(customText, targetLangCode) {
                   placeholder="Year (e.g. 2026)"
                   className="w-24 rounded-lg border border-zinc-200 dark:border-zinc-700 bg-zinc-50 dark:bg-zinc-950 px-2.5 py-1.5 text-xs font-mono text-zinc-900 dark:text-white"
                 />
+                <input
+                  ref={staffCopyInputRef}
+                  type="file"
+                  accept=".zip"
+                  onChange={(e) => void handleOpenStaffCopy(e)}
+                  aria-label="Staff copy file"
+                  className="hidden"
+                />
+                <button
+                  type="button"
+                  onClick={() => staffCopyInputRef.current?.click()}
+                  className="px-3 py-1.5 rounded-lg border border-zinc-200 dark:border-zinc-700 bg-zinc-50 dark:bg-zinc-800 hover:bg-zinc-100 text-xs font-semibold text-zinc-800 dark:text-zinc-200 inline-flex items-center gap-1"
+                >
+                  <FolderOpen size={12} />
+                  <span>Open staff copy</span>
+                </button>
                 <button
                   type="button"
                   onClick={handleStartNewHandout}
@@ -7062,7 +7426,7 @@ function getAudioPayload(customText, targetLangCode) {
                         }`}
                       >
                         <Code2 size={13} />
-                        <span>Apps Script</span>
+                        <span>Advanced: Apps Script</span>
                       </button>
                     </div>
                   </div>
@@ -7480,37 +7844,15 @@ function getAudioPayload(customText, targetLangCode) {
                                 <div className="flex items-center gap-2 text-xs font-semibold text-emerald-900 dark:text-emerald-200">
                                   <CheckCircle2 size={14} className="text-emerald-600 dark:text-emerald-400 shrink-0" />
                                   <span>
-                                    Standalone HTML ready: <code className="font-mono">{standaloneFilename}</code>
+                                    1. Translate · <code className="font-mono">{standaloneFilename}</code>
                                     {standaloneHtmlSizeLabel ? ` (${standaloneHtmlSizeLabel})` : ''}
                                   </span>
                                 </div>
                                 <p className="text-[11px] text-emerald-800/80 dark:text-emerald-300/80">
-                                  Self-contained web page with language picker, auto-turning pages, voice playback, and instant search — works on any phone or computer with zero logins or Google Drive scripts.
+                                  Translates every language chosen above. Text that was translated before is reused, so nothing is paid for twice.
                                 </p>
                               </div>
 
-                              <div className="flex flex-wrap items-center gap-2">
-                                <button
-                                  type="button"
-                                  onClick={handleDownloadStandaloneHtml}
-                                  className="px-3.5 py-2 rounded-lg bg-zinc-900 dark:bg-indigo-600 hover:bg-zinc-800 dark:hover:bg-indigo-500 text-white text-xs font-semibold inline-flex items-center gap-1.5 transition-colors whitespace-nowrap"
-                                >
-                                  <Download size={13} />
-                                  <span>Download .html</span>
-                                </button>
-                                <button
-                                  type="button"
-                                  onClick={handleCopyStandaloneHtml}
-                                  className="px-3 py-2 rounded-lg border border-emerald-300 dark:border-emerald-800 bg-white dark:bg-zinc-900 hover:bg-emerald-50 dark:hover:bg-zinc-800 text-zinc-800 dark:text-zinc-100 text-xs font-semibold inline-flex items-center gap-1.5 transition-colors whitespace-nowrap"
-                                >
-                                  {copiedStandaloneHtml ? (
-                                    <Check size={13} className="text-emerald-600 dark:text-emerald-400" />
-                                  ) : (
-                                    <Copy size={13} />
-                                  )}
-                                  <span>{copiedStandaloneHtml ? 'Copied HTML' : 'Copy HTML'}</span>
-                                </button>
-                              </div>
                             </div>
 
                             {/* Bundle Featured Languages + Studio WAV Audio Embed Options */}
@@ -7529,14 +7871,14 @@ function getAudioPayload(customText, targetLangCode) {
                                   )}
                                   <span>
                                     {isBundlingTranslations
-                                      ? 'Bundling languages…'
+                                      ? 'Translating…'
                                       : Object.keys(bundledTranslations).length > 0
-                                      ? `Bundle Remaining Featured Languages (${Object.keys(bundledTranslations).length} included)`
-                                      : 'Pre-Translate & Bundle Featured Languages into .html'}
+                                      ? `Translate the rest (${Object.keys(bundledTranslations).length} done)`
+                                      : 'Translate featured languages'}
                                   </span>
                                 </button>
 
-                                {embeddedAudioDataUrl && (
+                                {embeddedAudioDataUrl && !sourceIsRecorded && includeWebsiteAudio && (
                                   <label className="inline-flex items-center gap-1.5 text-xs text-emerald-900 dark:text-emerald-200 cursor-pointer">
                                     <input
                                       type="checkbox"
@@ -7544,7 +7886,7 @@ function getAudioPayload(customText, targetLangCode) {
                                       onChange={(e) => setEmbedAudioInHtml(e.target.checked)}
                                       className="rounded border-emerald-400 text-indigo-600 focus:ring-indigo-500"
                                     />
-                                    <span>Embed Step 2 studio WAV ({embeddedAudioSizeMb} MB)</span>
+                                    <span>Include the Step 2 recording ({embeddedAudioSizeMb} MB)</span>
                                   </label>
                                 )}
                               </div>
@@ -7561,6 +7903,138 @@ function getAudioPayload(customText, targetLangCode) {
                               </p>
                             )}
                           </div>
+
+                          <RecordingsPanel
+                            key={activeHandoutId}
+                            handoutId={activeHandoutId}
+                            sourceLang={sourceLang}
+                            pagesByLang={pagesByLang}
+                            recordings={recordings}
+                            onRecordingsChange={setRecordings}
+                            onTranslate={(lang) => translateLanguages([lang])}
+                            onEditTranslation={handleEditTranslation}
+                            onCheckWithAi={checkTranslationWithAi}
+                            sourcePages={effectiveDocPages}
+                            checkedLangs={checkedLangs}
+                            onSetChecked={setLangChecked}
+                            voiceName={selectedVoiceName || 'Zephyr'}
+                            styleDirection={styleDirection}
+                            eq={eq}
+                          />
+
+                          <section
+                            aria-label="Files for the website and the center"
+                            className="rounded-xl border border-zinc-200 dark:border-zinc-800 p-4 space-y-3"
+                          >
+                            <h3 className="text-sm font-semibold text-zinc-900 dark:text-white">3. Download for the website</h3>
+                            <div className="flex flex-wrap items-center gap-2">
+                              <label htmlFor="web-page-name" className="text-xs font-semibold text-zinc-900 dark:text-white">
+                                Web page name
+                              </label>
+                              <input
+                                id="web-page-name"
+                                type="text"
+                                value={pageNameDraft ?? pageName}
+                                onChange={(e) => setPageNameDraft(e.target.value)}
+                                onBlur={commitPageName}
+                                className="flex-1 min-w-[180px] bg-white dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-700 rounded-lg px-3 py-1.5 text-xs font-mono text-zinc-900 dark:text-white"
+                              />
+                              <span className="text-xs font-mono text-zinc-600 dark:text-zinc-400">.html</span>
+                            </div>
+                            <p className="text-[11px] text-zinc-600 dark:text-zinc-400">
+                              The QR code opens this name. Once a QR code is printed, never change it, not even for a new year.
+                            </p>
+
+                            <label className="flex items-center gap-2 text-xs text-zinc-800 dark:text-zinc-200 cursor-pointer">
+                              <input
+                                type="checkbox"
+                                checked={includeWebsiteAudio}
+                                onChange={(e) => setIncludeWebsiteAudio(e.target.checked)}
+                              />
+                              <span>
+                                Include audio on the website
+                                {websiteReadyRecordings.length > 0 &&
+                                  ` (about ${formatMb(
+                                    websiteReadyRecordings.reduce((sum, rec) => sum + rec.durationSec, 0) * 6000
+                                  )} compressed)`}
+                              </span>
+                            </label>
+                            {includeWebsiteAudio && missingRecordings.length > 0 && (
+                              <p className="text-xs text-amber-800 dark:text-amber-300">
+                                Not fully recorded yet:{' '}
+                                {missingRecordings
+                                  .map(
+                                    ({ lang, done, total }) =>
+                                      `${DOCUMENT_LANGUAGES.find((l) => l.value === lang)?.label.split(' (')[0]} (${done} of ${total})`
+                                  )
+                                  .join(', ')}
+                                . Visitors can read those pages but not listen to them.
+                              </p>
+                            )}
+
+                              <div className="flex flex-wrap items-center gap-2">
+                                <button
+                                  type="button"
+                                  onClick={() => void handleDownloadWebsiteFiles()}
+                                  disabled={packageProgress !== null}
+                                  className="px-3.5 py-2 rounded-lg bg-zinc-900 dark:bg-indigo-600 hover:bg-zinc-800 dark:hover:bg-indigo-500 text-white text-xs font-semibold inline-flex items-center gap-1.5 transition-colors whitespace-nowrap disabled:opacity-50"
+                                >
+                                  <Download size={13} />
+                                  <span>Download website files</span>
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={handleCopyStandaloneHtml}
+                                  className="px-3 py-2 rounded-lg border border-emerald-300 dark:border-emerald-800 bg-white dark:bg-zinc-900 hover:bg-emerald-50 dark:hover:bg-zinc-800 text-zinc-800 dark:text-zinc-100 text-xs font-semibold inline-flex items-center gap-1.5 transition-colors whitespace-nowrap"
+                                >
+                                  {copiedStandaloneHtml ? (
+                                    <Check size={13} className="text-emerald-600 dark:text-emerald-400" />
+                                  ) : (
+                                    <Copy size={13} />
+                                  )}
+                                  <span>{copiedStandaloneHtml ? 'Copied HTML' : 'Copy HTML'}</span>
+                                </button>
+                              </div>
+                            <p className="text-[11px] text-zinc-600 dark:text-zinc-400">
+                              Send the website files to Webfitters for the handouts page, then get the QR code in Step 4. Copy HTML is for text-only pages: it leaves the recordings out.
+                            </p>
+
+                            <div className="flex flex-wrap items-center gap-2 pt-2 border-t border-zinc-200 dark:border-zinc-800">
+                              <button
+                                type="button"
+                                onClick={() => void handleDownloadWavs()}
+                                disabled={packageProgress !== null || currentRecordings.length === 0}
+                                className="px-3 py-1.5 rounded-lg border border-zinc-200 dark:border-zinc-700 text-xs font-semibold text-zinc-800 dark:text-zinc-100 inline-flex items-center gap-1.5 disabled:opacity-50"
+                              >
+                                <Download size={12} />
+                                <span>
+                                  Download WAV files
+                                  {currentRecordings.length > 0 &&
+                                    ` (${formatMb(currentRecordings.reduce((sum, rec) => sum + rec.wav.size, 0))})`}
+                                </span>
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => void handleSaveStaffCopy()}
+                                disabled={packageProgress !== null}
+                                className="px-3 py-1.5 rounded-lg border border-zinc-200 dark:border-zinc-700 text-xs font-semibold text-zinc-800 dark:text-zinc-100 inline-flex items-center gap-1.5 disabled:opacity-50"
+                              >
+                                <Save size={12} />
+                                <span>Save staff copy</span>
+                              </button>
+                            </div>
+                            <p className="text-[11px] text-zinc-600 dark:text-zinc-400">
+                              Keep both in the center&apos;s own files. Another staff member can open the staff copy from Saved Handouts and update everything. Don&apos;t put the staff copy on the website: whoever has it can change this handout&apos;s live page.
+                            </p>
+                            <div role="status" aria-live="polite">
+                              {packageProgress && (
+                                <p className="text-xs font-medium text-indigo-700 dark:text-indigo-300">{packageProgress}</p>
+                              )}
+                              {packageError && (
+                                <p className="text-xs font-medium text-red-700 dark:text-red-300">{packageError}</p>
+                              )}
+                            </div>
+                          </section>
 
                           {/* CP Website Upload Folder URL (saved once, auto-fills QR code) */}
                           <div className="rounded-lg bg-zinc-50 dark:bg-zinc-950 border border-zinc-200 dark:border-zinc-800 p-3.5 space-y-2">
@@ -7611,7 +8085,7 @@ function getAudioPayload(customText, targetLangCode) {
                           <div className="space-y-2">
                             <div className="flex items-center justify-between gap-2">
                               <p className="text-xs font-semibold text-zinc-700 dark:text-zinc-300">
-                                Live Preview of <code className="font-mono">{standaloneFilename}</code> (exactly what opens on a phone or computer)
+                                Live Preview of <code className="font-mono">{standaloneFilename}</code> (recordings play in the downloaded files, not in this preview)
                               </p>
                             </div>
                             <div className="rounded-xl border border-zinc-200 dark:border-zinc-800 overflow-hidden bg-white shadow-sm">
@@ -7632,10 +8106,10 @@ function getAudioPayload(customText, targetLangCode) {
                         <div className="rounded-xl border border-dashed border-zinc-300 dark:border-zinc-700 bg-zinc-50/70 dark:bg-zinc-950/60 p-6 text-center space-y-2">
                           <BookOpen size={24} className="mx-auto text-zinc-400" />
                           <p className="text-sm font-semibold text-zinc-800 dark:text-zinc-100">
-                            Add or upload a document in Step 1 to publish your Live Reader automatically
+                            Add or upload a document in Step 1 to preview its live page
                           </p>
                           <p className="text-xs text-zinc-500 dark:text-zinc-400">
-                            No copying scripts or manual deployments required — as soon as a document is loaded, its live QR webpage goes online right here.
+                            Nothing goes online until you choose Put online.
                           </p>
                           <button
                             type="button"
@@ -7658,14 +8132,28 @@ function getAudioPayload(customText, targetLangCode) {
                                   <CheckCircle2 size={14} className="text-emerald-600 dark:text-emerald-400" />
                                 )}
                                 <span>
-                                  {isPublishingLive
-                                    ? 'Syncing updates to your Live Reader page…'
-                                    : `Live Reader is active (${liveSyncLabel || 'Live on app'})${
-                                        liveAudioReady ? ' · Studio WAV attached' : ''
-                                      }`}
+                                  {isPublishingLive ? 'Working…' : `Live page: ${liveSyncLabel}`}
                                 </span>
                               </div>
                               <div className="flex flex-wrap items-center gap-2">
+                                <button
+                                  type="button"
+                                  onClick={() => void handlePublishLive()}
+                                  disabled={isPublishingLive || !handoutSettings}
+                                  className="px-2.5 py-1.5 rounded-lg bg-zinc-900 dark:bg-indigo-600 text-white text-xs font-semibold whitespace-nowrap disabled:opacity-50"
+                                >
+                                  {isLive ? 'Update live page' : 'Put online'}
+                                </button>
+                                {isLive && (
+                                  <button
+                                    type="button"
+                                    onClick={() => void handleTakeOffline()}
+                                    disabled={isPublishingLive}
+                                    className="px-2.5 py-1.5 rounded-lg border border-emerald-300 dark:border-emerald-800 bg-white dark:bg-zinc-900 text-zinc-800 dark:text-zinc-100 text-xs font-semibold whitespace-nowrap disabled:opacity-50"
+                                  >
+                                    Take offline
+                                  </button>
+                                )}
                                 <button
                                   type="button"
                                   onClick={() =>
@@ -7854,15 +8342,9 @@ function getAudioPayload(customText, targetLangCode) {
                         </pre>
 
                         <ol className="text-xs text-zinc-600 dark:text-zinc-400 leading-relaxed space-y-1.5 list-decimal list-inside bg-zinc-50 dark:bg-zinc-950 rounded-lg p-3.5 border border-zinc-200 dark:border-zinc-800">
-                          <li>
-                            Click <strong>Open Script Project</strong> above and replace <code>Code.gs</code> with <strong>Copy Code.gs</strong>.
-                          </li>
-                          <li>
-                            Open or create <code>Index.html</code> (<strong>+</strong> &rarr; HTML) and paste <strong>Copy Index.html</strong>.
-                          </li>
-                          <li>
-                            Click <strong>Deploy &rarr; New deployment &rarr; Web app</strong> (<em>Who has access: Anyone</em>), then switch Step 4&apos;s QR destination to <strong>Apps Script</strong> if you want the QR code to point there instead.
-                          </li>
+                          {APPS_SCRIPT_STEPS.map((step) => (
+                            <li key={step}>{step}</li>
+                          ))}
                         </ol>
                       </div>
                     </div>
@@ -7902,6 +8384,40 @@ function getAudioPayload(customText, targetLangCode) {
                       Customize the printed QR card on the right, download PNG/SVG, or publish it to Webfitters, Canva, or any website.
                     </p>
                   </div>
+
+                  {websitePreviewHtml && (
+                    <section aria-label="Example website" className="space-y-2">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <div>
+                          <h3 className="text-sm font-semibold text-zinc-900 dark:text-white">
+                            See it on an example website
+                          </h3>
+                          <p className="text-xs text-zinc-600 dark:text-zinc-400">
+                            A mock-up laid out like wearecp.org, with a Handouts tab added. Open the handout the way a visitor would. Recordings play only in the downloaded website files.
+                          </p>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() =>
+                            downloadBlob(
+                              new Blob([websitePreviewHtml], { type: 'text/html;charset=utf-8' }),
+                              `${pageName}-example-website.html`
+                            )
+                          }
+                          className="px-3 py-1.5 rounded-lg border border-zinc-200 dark:border-zinc-700 text-xs font-semibold text-zinc-800 dark:text-zinc-100 inline-flex items-center gap-1.5"
+                        >
+                          <Download size={12} />
+                          <span>Download example</span>
+                        </button>
+                      </div>
+                      <iframe
+                        title="Example website preview"
+                        srcDoc={websitePreviewHtml}
+                        sandbox="allow-scripts allow-popups"
+                        className="w-full h-[600px] bg-white rounded-xl border border-zinc-200 dark:border-zinc-800"
+                      />
+                    </section>
+                  )}
 
                   {/* STEP 4: Highlighted Changed English Sentences & Threaded Document Verification */}
                   {docText.trim() && baselinePages.length === 0 && (
@@ -8118,12 +8634,12 @@ function getAudioPayload(customText, targetLangCode) {
                         </span>
                         <button
                           type="button"
-                          onClick={handleDownloadStandaloneHtml}
-                          disabled={!standaloneHtml}
+                          onClick={() => void handleDownloadWebsiteFiles()}
+                          disabled={!standaloneHtml || packageProgress !== null}
                           className="px-2.5 py-1.5 rounded-lg bg-zinc-900 dark:bg-indigo-600 hover:bg-zinc-800 dark:hover:bg-indigo-500 disabled:opacity-40 text-white text-xs font-semibold inline-flex items-center gap-1.5 transition-colors whitespace-nowrap"
                         >
                           <Download size={12} />
-                          <span>Download .html</span>
+                          <span>Download website files</span>
                         </button>
                       </div>
 
@@ -8175,7 +8691,7 @@ function getAudioPayload(customText, targetLangCode) {
                       <div className="flex flex-wrap items-center justify-between gap-2">
                         <span className="text-xs font-semibold text-emerald-900 dark:text-emerald-200">
                           {docText.trim()
-                            ? `Auto-generated Live Reader URL (${liveSyncLabel || 'Ready'})`
+                            ? `Live page: ${liveSyncLabel}`
                             : 'Add document text in Step 1 to activate this QR link'}
                         </span>
                         {docText.trim() && (
@@ -8533,22 +9049,24 @@ function getAudioPayload(customText, targetLangCode) {
                                 </li>
                               </ul>
                               {docText.trim() && (
-                                <button
-                                  type="button"
-                                  onClick={handleCopyDocTextForCanva}
-                                  className="mt-1 inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-white dark:bg-zinc-900 hover:bg-zinc-100 dark:hover:bg-zinc-800 border border-zinc-200 dark:border-zinc-700 text-xs font-semibold text-zinc-800 dark:text-zinc-100 transition-colors"
-                                >
-                                  {copiedDocForCanva ? (
-                                    <Check size={12} className="text-emerald-600 dark:text-emerald-400" />
-                                  ) : (
-                                    <Copy size={12} />
-                                  )}
-                                  <span>
-                                    {copiedDocForCanva
-                                      ? 'Copied Handout Text'
-                                      : 'Copy Handout Text for Canva'}
-                                  </span>
-                                </button>
+                                <div className="mt-1 flex flex-wrap gap-2">
+                                  {pagesByLang
+                                    .filter((l) => l.pages && isOnWebsite(l.lang))
+                                    .map(({ lang }) => (
+                                      <button
+                                        key={lang}
+                                        type="button"
+                                        onClick={() => void handleCopyDocTextForCanva(lang)}
+                                        className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-white dark:bg-zinc-900 hover:bg-zinc-100 dark:hover:bg-zinc-800 border border-zinc-200 dark:border-zinc-700 text-xs font-semibold text-zinc-800 dark:text-zinc-100 transition-colors"
+                                      >
+                                        {copiedDocForCanva === lang ? <Check size={12} /> : <Copy size={12} />}
+                                        <span>
+                                          {copiedDocForCanva === lang ? 'Copied' : 'Copy'}{' '}
+                                          {DOCUMENT_LANGUAGES.find((l) => l.value === lang)?.label.split(' (')[0]} text
+                                        </span>
+                                      </button>
+                                    ))}
+                                </div>
                               )}
                             </div>
 
@@ -8602,6 +9120,25 @@ function getAudioPayload(customText, targetLangCode) {
                                   <strong>For Canva Websites:</strong> Click <strong>Publish Website</strong> — visitors on computers can click the QR code while phone users scan it.
                                 </li>
                               </ol>
+
+                              {safeWebsiteHref && (
+                                <div className="space-y-1.5 pt-3 border-t border-zinc-200 dark:border-zinc-800">
+                                  <p className="text-xs font-semibold text-zinc-900 dark:text-zinc-100">
+                                    3. Add language buttons with Canva Code
+                                  </p>
+                                  <p className="text-xs leading-relaxed text-zinc-600 dark:text-zinc-400">
+                                    On the Canva home page, choose <strong>Code</strong> and paste this prompt. Canva builds one button per language that opens this handout.
+                                  </p>
+                                  <button
+                                    type="button"
+                                    onClick={() => void handleCopyCanvaPrompt()}
+                                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-white dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-700 text-xs font-semibold text-zinc-800 dark:text-zinc-100"
+                                  >
+                                    {copiedCanvaPrompt ? <Check size={12} /> : <Copy size={12} />}
+                                    <span>{copiedCanvaPrompt ? 'Copied' : 'Copy Canva Code prompt'}</span>
+                                  </button>
+                                </div>
+                              )}
 
                               <p className="text-xs text-zinc-500 dark:text-zinc-400 pt-1">
                                 <strong>Note:</strong> Canva cannot run Google Apps Script inside a Canva page directly; clicking or scanning opens your Apps Script audio &amp; search reader in a browser tab.
@@ -8728,7 +9265,7 @@ function getAudioPayload(customText, targetLangCode) {
               {qrTargetMode === 'live' && docText.trim() && (
                 <div className="flex items-center justify-between gap-2 rounded-lg bg-emerald-50/70 dark:bg-emerald-950/30 border border-emerald-200 dark:border-emerald-900/60 px-2.5 py-1.5">
                   <span className="text-[11px] font-semibold text-emerald-800 dark:text-emerald-200 truncate">
-                    {isPublishingLive ? 'Updating live page…' : `Auto-linked · ${liveSyncLabel || 'Live page'}`}
+                    {isPublishingLive ? 'Working…' : `Live page: ${liveSyncLabel}`}
                   </span>
                   <a
                     href={liveReaderUrl}
@@ -8896,18 +9433,20 @@ function getAudioPayload(customText, targetLangCode) {
                   <dt className="text-zinc-500 dark:text-zinc-400">Live Reader</dt>
                   <dd className="font-medium text-zinc-900 dark:text-zinc-100">
                     {docText.trim()
-                      ? liveSyncLabel || 'Built-In Live Page'
+                      ? liveSyncLabel
                       : 'Waiting for document'}
                   </dd>
                 </div>
                 <div className="py-1.5 flex items-center justify-between gap-3">
                   <dt className="text-zinc-500 dark:text-zinc-400">Audio Playback</dt>
                   <dd className="font-medium text-zinc-900 dark:text-zinc-100">
-                    {liveAudioReady
-                      ? 'Built-In Studio WAV'
+                    {currentRecordings.length > 0
+                      ? `${currentRecordings.length} recorded pages`
+                      : liveAudioReady
+                      ? 'Step 2 recording'
                       : driveAudioFileId
                       ? 'Google Drive WAV'
-                      : 'Live AI Voice'}
+                      : 'Not recorded yet'}
                   </dd>
                 </div>
               </dl>

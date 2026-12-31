@@ -11,6 +11,7 @@ import {
   Voice,
   VoiceEqSettings,
 } from '../types';
+import { aiRequestHeaders } from '../utils/geminiKey';
 import {
   Mic,
   Sparkles,
@@ -186,7 +187,7 @@ const PersonalVoiceStudio: React.FC<PersonalVoiceStudioProps> = ({
         for (let attempt = 0; attempt < 2; attempt++) {
           response = await fetch('/api/translate-document', {
             method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
+            headers: aiRequestHeaders(),
             body: JSON.stringify({
               text: sections[i],
               targetLanguage: translateTarget,
