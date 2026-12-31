@@ -11,14 +11,39 @@ function escapeHtml(text: string): string {
     .replace(/"/g, '&quot;');
 }
 
+/** Menu wording and order from wearecp.org, plus the Handouts tab. Nothing in it is a working link. */
+const MENU: Array<{ label: string; items?: string[] }> = [
+  {
+    label: 'About',
+    items: ['We Are CP', 'Impact Stories', 'Board of Directors', 'Leadership Team', 'DEI Statement', 'Accessibility Statement'],
+  },
+  {
+    label: 'Services',
+    items: ['Adult Day Services', 'Aquatic Center', 'CP Early Education & Care', 'Therapy Services'],
+  },
+  { label: 'News & Events', items: ['Blog', 'Podcast', 'Events'] },
+  { label: 'Handouts' },
+  { label: 'Careers' },
+  { label: 'Ways To Help', items: ['Volunteer', 'Donate', 'All Included'] },
+  { label: 'Contact' },
+];
+
 /**
- * A pretend website, in a pretend browser window, that shows what visitors see once a handout is
- * linked from a Handouts tab. The center and address are made up so it can't pass for a real site.
+ * A mock-up of the center's website, in a pretend browser window, that shows what visitors see once a
+ * handout is linked from a Handouts tab. It follows the layout of wearecp.org, so the example label
+ * stays on screen, the address is not the real one, and it has no forms, donations or sign-ins.
  */
 export function buildWebsitePreviewHtml(title: string, pageName: string, handoutHtml: string): string {
   const listUrl = 'https://www.example.org/handouts';
   const pageUrl = `${listUrl}/${pageName}.html`;
   const safeTitle = escapeHtml(title);
+  const menu = MENU.map(({ label, items }) =>
+    items
+      ? `<details name="menu"><summary>${escapeHtml(label)}</summary><ul>${items
+          .map((item) => `<li>${escapeHtml(item)}</li>`)
+          .join('')}</ul></details>`
+      : `<span${label === 'Handouts' ? ' class="here" aria-current="page"' : ''}>${escapeHtml(label)}</span>`
+  ).join('');
   return `<!DOCTYPE html>
 <html lang="en">
 <head>
@@ -35,42 +60,64 @@ export function buildWebsitePreviewHtml(title: string, pageName: string, handout
   .bar button:disabled { opacity: .4; cursor: default; }
   .url { flex: 1; min-width: 0; padding: 8px 14px; border-radius: 999px; background: #fff; font-size: 13px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .site { flex: 1; overflow: auto; }
-  header { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 10px 24px; padding: 16px 24px; border-bottom: 1px solid #e5e7eb; }
-  .name { font-size: 18px; font-weight: 700; color: #115e59; }
-  nav { display: flex; flex-wrap: wrap; gap: 18px; font-size: 15px; color: #6b7280; }
-  nav .here { color: #115e59; font-weight: 700; border-bottom: 3px solid #0f766e; padding-bottom: 3px; }
-  .content { max-width: 760px; margin: 0 auto; padding: 30px 24px 48px; }
-  h1 { margin: 0 0 6px; font-size: 28px; }
-  .content p { margin: 0 0 22px; color: #4b5563; line-height: 1.55; }
-  .item { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 14px; padding: 18px; border: 1px solid #d1d5db; border-radius: 12px; }
-  .item h2 { margin: 0; font-size: 18px; }
-  .open { padding: 11px 18px; border: 0; border-radius: 9px; background: #0f766e; color: #fff; font: inherit; font-weight: 600; cursor: pointer; }
+  /* Change these three to match the center's colors. */
+  :root { --brand: #1d4f7c; --accent: #b45309; --tint: #eef4f9; }
+  .top { display: flex; justify-content: flex-end; padding: 8px 24px; background: var(--brand); }
+  .donate { padding: 7px 16px; border-radius: 4px; background: var(--accent); color: #fff; font-size: 14px; font-weight: 700; }
+  header { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 12px 28px; padding: 16px 24px; border-bottom: 1px solid #e5e7eb; }
+  .name { font-size: 32px; font-weight: 800; color: var(--brand); }
+  nav { display: flex; flex-wrap: wrap; gap: 8px 20px; font-size: 15px; font-weight: 600; }
+  nav details { position: relative; }
+  nav summary { cursor: pointer; }
+  nav ul { position: absolute; z-index: 2; left: 0; min-width: 210px; margin: 8px 0 0; padding: 8px 0; list-style: none; background: #fff; border: 1px solid #d1d5db; box-shadow: 0 8px 20px rgba(0,0,0,.12); font-weight: 400; }
+  nav li { padding: 7px 16px; }
+  nav .here { color: var(--brand); border-bottom: 3px solid var(--accent); padding-bottom: 3px; }
+  .hero { padding: 26px 24px 34px; background: var(--tint); }
+  .inner { max-width: 980px; margin: 0 auto; }
+  .crumbs { margin: 0 0 14px; font-size: 13px; color: #4b5563; }
+  h1 { margin: 0 0 8px; font-size: 36px; color: var(--brand); }
+  .hero p:last-child { margin: 0; font-size: 18px; line-height: 1.5; }
+  .content { padding: 34px 24px 48px; }
+  .content h2 { margin: 0 0 16px; font-size: 24px; color: var(--brand); }
+  .item { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 14px; padding: 18px; border: 1px solid #d1d5db; border-left: 5px solid var(--accent); }
+  .item h3 { margin: 0; font-size: 18px; }
+  .open { padding: 11px 20px; border: 0; border-radius: 4px; background: var(--brand); color: #fff; font: inherit; font-weight: 700; cursor: pointer; }
+  footer { padding: 24px; background: var(--brand); color: #fff; font-size: 14px; }
+  footer .inner { display: flex; flex-wrap: wrap; gap: 10px 26px; }
   button:focus-visible { outline: 3px solid #f59e0b; outline-offset: 2px; }
   iframe { flex: 1; width: 100%; border: 0; }
   [hidden] { display: none !important; }
 </style>
 </head>
 <body>
-  <p class="note">Example only. This is not a real website, and the center's name and address are made up.</p>
+  <p class="note">Example only. This is a mock-up, not the center&#39;s real website. Its menu and Donate button do nothing.</p>
   <div class="bar">
     <button id="back" type="button" aria-label="Back to the Handouts tab" disabled>&larr;</button>
     <div id="url" class="url">${listUrl}</div>
   </div>
   <div id="site" class="site">
+    <div class="top"><span class="donate">Donate Today!</span></div>
     <header>
-      <div class="name">Example Community Center</div>
-      <nav aria-label="Example website menu">
-        <span>Home</span><span>Services</span><span class="here" aria-current="page">Handouts</span><span>Contact</span>
-      </nav>
+      <div class="name">CP</div>
+      <nav aria-label="Example menu">${menu}</nav>
     </header>
-    <div class="content">
-      <h1>Handouts</h1>
-      <p>Open a handout, then choose your language.<br /><span lang="es">Abra un folleto y elija su idioma.</span></p>
-      <div class="item">
-        <h2>${safeTitle}</h2>
-        <button id="open" class="open" type="button">Open / Abrir</button>
+    <div class="hero">
+      <div class="inner">
+        <p class="crumbs">Home &rsaquo; Handouts</p>
+        <h1>Handouts</h1>
+        <p>Open a handout, then choose your language.<br /><span lang="es">Abra un folleto y elija su idioma.</span></p>
       </div>
     </div>
+    <div class="content">
+      <div class="inner">
+        <h2>Read or listen</h2>
+        <div class="item">
+          <h3>${safeTitle}</h3>
+          <button id="open" class="open" type="button">Open / Abrir</button>
+        </div>
+      </div>
+    </div>
+    <footer><div class="inner"><span>Example footer</span><span>Privacy Policy</span><span>Accessibility Statement</span></div></footer>
   </div>
   <iframe id="handout" title="${safeTitle}" sandbox="allow-scripts allow-popups" hidden></iframe>
   <template id="page">${escapeHtml(handoutHtml)}</template>

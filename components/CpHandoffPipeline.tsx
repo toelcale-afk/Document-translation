@@ -8393,7 +8393,7 @@ function getAudioPayload(customText, targetLangCode) {
                             See it on an example website
                           </h3>
                           <p className="text-xs text-zinc-600 dark:text-zinc-400">
-                            A pretend website with a Handouts tab. Open the handout the way a visitor would. Recordings play only in the downloaded website files.
+                            A mock-up laid out like wearecp.org, with a Handouts tab added. Open the handout the way a visitor would. Recordings play only in the downloaded website files.
                           </p>
                         </div>
                         <button
