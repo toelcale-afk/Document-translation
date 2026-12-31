@@ -20,6 +20,7 @@ import {
 } from 'firebase/firestore';
 import { DocumentLanguage, PersonalVoiceProfile, VoiceEqSettings } from '../types';
 import { FLAT_EQ_SETTINGS } from './audioProcessing';
+import { EDIT_KEY_HEADER } from './handoutKey';
 import { db, handleFirestoreError, OperationType } from './firebase';
 
 export interface SavedHandoutRecord {
@@ -549,9 +550,9 @@ const LOCAL_PUBLISHED_KEY_PREFIX = 'cp_published_live_reader_v1_';
 
 export async function publishLiveReaderHandout(
   data: Omit<PublishedLiveReaderData, 'updatedAtMs' | 'hasAudio' | 'audioUrl'>,
-  options?: { uid?: string | null; emailVerified?: boolean }
-): Promise<{ ok: boolean; readerUrl: string; syncedToServer: boolean; syncedToCloud: boolean }> {
-  const safeId = VALID_ID_REGEX.test(data.id) ? data.id : generateSafeDocId('handout');
+  options: { editKey: string; uid?: string | null; emailVerified?: boolean }
+): Promise<{ ok: boolean; syncedToServer: boolean; syncedToCloud: boolean }> {
+  const safeId = data.id;
   const cleanPages = sanitizePages(data.pages, 300000);
   const cleanFeatured = data.webappFeaturedLangs
     .map((c) => String(c).slice(0, 24))
@@ -580,7 +581,7 @@ export async function publishLiveReaderHandout(
   try {
     const res = await fetch(`/api/published-handouts/${encodeURIComponent(safeId)}`, {
       method: 'PUT',
-      headers: { 'Content-Type': 'application/json' },
+      headers: { 'Content-Type': 'application/json', [EDIT_KEY_HEADER]: options.editKey },
       body: JSON.stringify(localRecord),
     });
     syncedToServer = res.ok;
@@ -589,7 +590,7 @@ export async function publishLiveReaderHandout(
   }
 
   let syncedToCloud = false;
-  if (options?.uid && options?.emailVerified) {
+  if (options.uid && options.emailVerified) {
     const ref = doc(db, 'publishedHandouts', safeId);
     const mutable = {
       title: localRecord.title,
@@ -624,10 +625,8 @@ export async function publishLiveReaderHandout(
     }
   }
 
-  const origin = typeof window !== 'undefined' ? window.location.origin : '';
   return {
     ok: syncedToServer || syncedToCloud,
-    readerUrl: `${origin}/?reader=${encodeURIComponent(safeId)}`,
     syncedToServer,
     syncedToCloud,
   };
@@ -635,7 +634,8 @@ export async function publishLiveReaderHandout(
 
 export async function publishLiveReaderAudio(
   handoutId: string,
-  wavBlob: Blob
+  wavBlob: Blob,
+  editKey: string
 ): Promise<boolean> {
   if (!VALID_ID_REGEX.test(handoutId) || !wavBlob || wavBlob.size < 44 || wavBlob.size > 14.5 * 1024 * 1024) {
     return false;
@@ -643,13 +643,32 @@ export async function publishLiveReaderAudio(
   try {
     const res = await fetch(`/api/published-handouts/${encodeURIComponent(handoutId)}/audio`, {
       method: 'PUT',
-      headers: { 'Content-Type': 'audio/wav' },
+      headers: { 'Content-Type': 'audio/wav', [EDIT_KEY_HEADER]: editKey },
       body: wavBlob,
     });
     return res.ok;
   } catch {
     return false;
   }
+}
+
+/** Removes the public copy everywhere it was published. Throws if any copy may still be online. */
+export async function unpublishLiveReaderHandout(
+  liveId: string,
+  editKey: string,
+  uid?: string | null
+): Promise<void> {
+  const res = await fetch(`/api/published-handouts/${encodeURIComponent(liveId)}`, {
+    method: 'DELETE',
+    headers: { [EDIT_KEY_HEADER]: editKey },
+  });
+  if (!res.ok) throw new Error('The live page could not be taken offline. Please try again.');
+  if (uid) {
+    const ref = doc(db, 'publishedHandouts', liveId);
+    const snap = await getDoc(ref);
+    if (snap.exists()) await deleteDoc(ref);
+  }
+  localStorage.removeItem(`${LOCAL_PUBLISHED_KEY_PREFIX}${liveId}`);
 }
 
 export async function fetchPublishedLiveReader(

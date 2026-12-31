@@ -82,24 +82,6 @@ function hasRiffWaveHeader(bytes: Uint8Array): boolean {
   );
 }
 
-const SPEECH_BCP47_MAP: Record<string, string> = {
-  en: 'en-US',
-  es: 'es-ES',
-  fr: 'fr-FR',
-  de: 'de-DE',
-  hi: 'hi-IN',
-  ar: 'ar-SA',
-  zh: 'zh-CN',
-  ko: 'ko-KR',
-  pl: 'pl-PL',
-  ru: 'ru-RU',
-  uk: 'uk-UA',
-  vi: 'vi-VN',
-  sw: 'sw-KE',
-  ne: 'ne-NP',
-  so: 'so-SO',
-};
-
 interface ReaderSentence {
   text: string;
   paraIdx: number;
@@ -340,9 +322,6 @@ const LiveHandoutReader: React.FC<LiveHandoutReaderProps> = ({
       if (activeObjectUrlRef.current) {
         URL.revokeObjectURL(activeObjectUrlRef.current);
       }
-      if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
-        window.speechSynthesis.cancel();
-      }
     };
   }, []);
 
@@ -354,9 +333,6 @@ const LiveHandoutReader: React.FC<LiveHandoutReaderProps> = ({
       audioElRef.current.onended = null;
       audioElRef.current.ontimeupdate = null;
       audioElRef.current.pause();
-    }
-    if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
-      window.speechSynthesis.cancel();
     }
     setIsReading(false);
     setIsPreparingAudio(false);
@@ -524,52 +500,6 @@ const LiveHandoutReader: React.FC<LiveHandoutReaderProps> = ({
     });
   };
 
-  const speakSentencesWithDeviceFallback = async (
-    sentences: ReaderSentence[],
-    startSentenceIdx: number,
-    langCode: Exclude<DocumentLanguage, 'auto'>,
-    runId: number
-  ): Promise<boolean> => {
-    if (typeof window === 'undefined' || !('speechSynthesis' in window)) return false;
-    window.speechSynthesis.cancel();
-
-    for (let sIdx = startSentenceIdx; sIdx < sentences.length; sIdx++) {
-      if (readRunIdRef.current !== runId) return false;
-      const textToSpeak = sentences[sIdx].text;
-      setActiveSentenceIdx(sIdx);
-      setActiveWordSpan(null);
-
-      const ok = await new Promise<boolean>((resolve) => {
-        const utter = new SpeechSynthesisUtterance(textToSpeak);
-        utter.lang = SPEECH_BCP47_MAP[langCode] || 'en-US';
-        utter.rate = playbackSpeed;
-        utter.onboundary = (ev) => {
-          if (readRunIdRef.current !== runId || !followAlongRef.current) return;
-          if (ev.name === 'word' || typeof ev.charIndex === 'number') {
-            const start = ev.charIndex || 0;
-            let len = (ev as SpeechSynthesisEvent & { charLength?: number }).charLength || 0;
-            if (!len) {
-              const m = textToSpeak.slice(start).match(/^\S+/);
-              len = m ? m[0].length : 0;
-            }
-            if (len > 0) {
-              setActiveWordSpan({
-                sentIdx: sIdx,
-                start,
-                end: Math.min(textToSpeak.length, start + len),
-              });
-            }
-          }
-        };
-        utter.onend = () => resolve(readRunIdRef.current === runId);
-        utter.onerror = () => resolve(false);
-        window.speechSynthesis.speak(utter);
-      });
-      if (!ok) return false;
-    }
-    return true;
-  };
-
   const pickSentenceIndexByFraction = (
     sentences: ReaderSentence[],
     startIdx: number,
@@ -620,7 +550,9 @@ const LiveHandoutReader: React.FC<LiveHandoutReaderProps> = ({
           audioElRef.current = new Audio();
         }
         const audio = audioElRef.current;
-        audio.src = `${data.audioUrl}?t=${data.updatedAtMs || Date.now()}`;
+        audio.src = data.audioUrl.startsWith('blob:')
+          ? data.audioUrl
+          : `${data.audioUrl}?t=${data.updatedAtMs || Date.now()}`;
         audio.playbackRate = playbackSpeed;
 
         const weights = data.pages.map((p) => Math.max(40, p.trim().length));
@@ -663,7 +595,7 @@ const LiveHandoutReader: React.FC<LiveHandoutReaderProps> = ({
           return;
         }
       } catch {
-        // Fall through to per-page Gemini / device speech
+        // Fall through to per-page Gemini speech
       }
     }
 
@@ -747,19 +679,13 @@ const LiveHandoutReader: React.FC<LiveHandoutReaderProps> = ({
           }
 
           if (!playedViaStudio && readRunIdRef.current === runId && !controller.signal.aborted) {
-            setIsPreparingAudio(false);
-            await speakSentencesWithDeviceFallback(
-              pageSents.slice(0, chunk.endIdx),
-              chunk.startIdx,
-              activeLang,
-              runId
-            );
+            throw new Error('Voice unavailable');
           }
         }
       }
     } catch (err: any) {
       if (err?.name !== 'AbortError') {
-        setAudioError('Audio playback could not finish. Tap Listen to try again.');
+        setAudioError('The voice is not available right now. Tap Listen to try again.');
       }
     } finally {
       if (readRunIdRef.current === runId) {

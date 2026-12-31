@@ -5,6 +5,13 @@
 
 import { DocumentLanguage } from '../types';
 import { DOCUMENT_LANGUAGES } from './languages';
+import { SpokenSpan } from './recordings';
+
+export interface PageAudioRef {
+  /** Audio file path relative to the web page */
+  src: string;
+  spans: SpokenSpan[];
+}
 
 export interface StandaloneHtmlInput {
   id: string;
@@ -23,6 +30,8 @@ export interface StandaloneHtmlInput {
   embeddedAudioDataUrl?: string | null;
   /** Optional per-page timestamp ranges in seconds for auto-turning pages with studio audio */
   pageRanges?: Array<{ start: number; end: number }>;
+  /** Saved recordings keyed by language code, one entry per page (null where none exists) */
+  recordings?: Record<string, Array<PageAudioRef | null>>;
   /** Optional caption shown in footer */
   caption?: string;
 }
@@ -72,17 +81,6 @@ function sanitizeDriveAudioUrl(raw?: string): string {
   return safe;
 }
 
-export function buildStandaloneHtmlFilename(title: string, yearTag?: string): string {
-  const base = (title || 'cp-handout')
-    .toLowerCase()
-    .replace(/[^a-z0-9]+/g, '-')
-    .replace(/^-+|-+$/g, '')
-    .slice(0, 48) || 'cp-handout';
-  const yearClean = (yearTag || '').replace(/[^a-z0-9]/gi, '').slice(0, 8);
-  const suffix = yearClean && !base.includes(yearClean.toLowerCase()) ? `-${yearClean}` : '';
-  return `${base}${suffix}.html`;
-}
-
 export function blobToBase64DataUrl(blob: Blob): Promise<string> {
   return new Promise((resolve, reject) => {
     const reader = new FileReader();
@@ -107,25 +105,34 @@ export function blobToBase64DataUrl(blob: Blob): Promise<string> {
 export function generateStandaloneHandoutHtml(input: StandaloneHtmlInput): string {
   const cleanTitle = (input.title || 'CP Center Handout').trim().slice(0, 120) || 'CP Center Handout';
   const cleanYear = (input.yearTag || '').trim().slice(0, 24);
-  const cleanPages = (input.pages || [])
-    .map((p) => String(p || '').trim())
-    .filter(Boolean)
+  // Blank pages are dropped, so translations, pictures and recordings must drop the same ones.
+  const keptPages = (input.pages || [])
+    .map((p, i) => ({ text: String(p || '').trim(), i }))
+    .filter((p) => p.text)
     .slice(0, 60);
+  const cleanPages = keptPages.map((p) => p.text);
   if (cleanPages.length === 0) {
     cleanPages.push('No handout content added yet.');
   }
 
-  const safeImages = (input.pageImages || [])
+  const safeImages = keptPages
     .slice(0, 20)
+    .map((p) => input.pageImages?.[p.i])
     .map((img) => (typeof img === 'string' && SAFE_IMAGE_DATA_URL_RE.test(img) ? img : ''));
 
   const safeTranslations: Record<string, string[]> = {};
   if (input.bundledTranslations && typeof input.bundledTranslations === 'object') {
     for (const [code, arr] of Object.entries(input.bundledTranslations)) {
       if (Array.isArray(arr) && arr.length > 0 && /^[a-zA-Z0-9-]{2,24}$/.test(code)) {
-        safeTranslations[code] = arr.map((p) => String(p || '').trim());
+        safeTranslations[code] = keptPages.map((p) => String(arr[p.i] || '').trim());
       }
     }
+  }
+
+  const safeRecordings: Record<string, Array<PageAudioRef | null>> = {};
+  for (const [code, refs] of Object.entries(input.recordings || {})) {
+    const kept = keptPages.map((p) => refs[p.i] || null);
+    if (kept.some(Boolean)) safeRecordings[code] = kept;
   }
 
   const safeAudioDataUrl =
@@ -185,6 +192,7 @@ export function generateStandaloneHandoutHtml(input: StandaloneHtmlInput): strin
     googleCode: l.value.startsWith('hmn') ? 'hmn' : l.value === 'zh' ? 'zh-CN' : l.value.split('-')[0],
   }));
 
+  const sourceLanguage = !input.language || input.language === 'auto' ? 'en' : input.language;
   const payload = {
     id: String(input.id || 'cp-handout').slice(0, 128),
     title: cleanTitle,
@@ -193,13 +201,16 @@ export function generateStandaloneHandoutHtml(input: StandaloneHtmlInput): strin
     externalAudioUrl: sanitizeDriveAudioUrl(input.driveAudioLink),
     sourceLanguage: input.language || 'auto',
     showLangPicker: input.webappShowLangPicker !== false,
-    featuredLangs:
+    // Buttons appear only for languages that are ready; the rest stay in the "More languages" list.
+    featuredLangs: (
       input.webappFeaturedLangs && input.webappFeaturedLangs.length > 0
         ? input.webappFeaturedLangs
-        : ['en', 'es', 'hmn-white', 'hmn-green', 'sw'],
+        : ['en', 'es', 'hmn-white', 'hmn-green']
+    ).filter((code) => code === sourceLanguage || safeTranslations[code]),
     pages: cleanPages,
     pageImages: safeImages,
     translations: safeTranslations,
+    recordings: safeRecordings,
     embeddedAudio: safeAudioDataUrl,
     pageRanges: safePageRanges,
     caption: (input.caption || 'CP Center Accessible Handout').trim().slice(0, 120),
@@ -600,6 +611,7 @@ export function generateStandaloneHandoutHtml(input: StandaloneHtmlInput): strin
             <option value="1.3">1.3x</option>
           </select>
         </div>
+        <p id="no-audio-note" class="sub hidden" style="margin-top:12px;">There is no recording in this language yet. You can still read every page below, or ask CP Center staff to read it with you.</p>
         <audio id="studio-audio" class="hidden" controls style="width:100%;margin-top:12px;"></audio>
         <div id="status-banner" class="status" role="status" aria-live="polite"></div>
         <div id="translate-helper" class="controls hidden" style="margin-top:10px;">
@@ -624,7 +636,7 @@ export function generateStandaloneHandoutHtml(input: StandaloneHtmlInput): strin
           <img id="page-image" alt="Document page visual" />
         </div>
         <div id="page-text" class="page-text"></div>
-        <p class="sub" style="margin-top:12px;font-size:0.78rem;">Tip: Tap any sentence above to start listening and following along from that spot.</p>
+        <p id="tap-tip" class="sub" style="margin-top:12px;font-size:0.78rem;">Tip: Tap any sentence above to start listening and following along from that spot.</p>
       </section>
 
       <p id="footer-caption" class="footer-note"></p>
@@ -648,9 +660,11 @@ export function generateStandaloneHandoutHtml(input: StandaloneHtmlInput): strin
       var activePages = pagesOriginal.slice();
       var currentPage = 0;
       var isReading = false;
-      var readMode = 'none'; // 'studio' | 'speech' | 'none'
+      var recordings = DATA.recordings && typeof DATA.recordings === 'object' ? DATA.recordings : {};
+      var readMode = 'none'; // 'recorded' | 'studio' | 'none'
       var showImage = true;
-      var speechSession = 0;
+      var playSession = 0;
+      var playAutoTurn = true;
       var followAlongEnabled = true;
       var activeSentenceIdx = -1;
       var activeWordRange = null; // { sentIdx, start, end }
@@ -683,6 +697,8 @@ export function generateStandaloneHandoutHtml(input: StandaloneHtmlInput): strin
       var followAlongBtn = document.getElementById('follow-along-btn');
       var speedSelect = document.getElementById('speed-select');
       var studioAudio = document.getElementById('studio-audio');
+      var noAudioNote = document.getElementById('no-audio-note');
+      var tapTip = document.getElementById('tap-tip');
       var statusBanner = document.getElementById('status-banner');
       var translateHelper = document.getElementById('translate-helper');
       var googleTranslateLink = document.getElementById('google-translate-link');
@@ -717,10 +733,10 @@ export function generateStandaloneHandoutHtml(input: StandaloneHtmlInput): strin
       }
 
       function splitPageIntoSentences(pageText) {
-        var paras = String(pageText || '').split(/\n+/).map(function (l) { return l.trim(); }).filter(Boolean);
+        var paras = String(pageText || '').split(/\\n+/).map(function (l) { return l.trim(); }).filter(Boolean);
         var out = [];
         paras.forEach(function (para, pIdx) {
-          var matches = para.match(/[^.!?。！？]+[.!?。！？]+(?=\s|$)|[^.!?。！？]+$/g);
+          var matches = para.match(/[^.!?。！？]+[.!?。！？]+(?=\\s|$)|[^.!?。！？]+$/g);
           if (!matches || !matches.length) {
             out.push({ text: para, paraIdx: pIdx });
           } else {
@@ -737,9 +753,9 @@ export function generateStandaloneHandoutHtml(input: StandaloneHtmlInput): strin
       function looksLikeHeading(line) {
         if (!line || line.length < 3 || line.length > 88) return false;
         if (/[,;]$/.test(line)) return false;
-        if (/^(section|part|step|chapter|unit|page|\d+[\.\)])\s+/i.test(line)) return true;
+        if (/^(section|part|step|chapter|unit|page|\\d+[\\.\\)])\\s+/i.test(line)) return true;
         if (line === line.toUpperCase() && /[A-Z]/.test(line) && line.length <= 64) return true;
-        if (!/[.!?]$/.test(line) && line.split(/\s+/).length <= 10) return true;
+        if (!/[.!?]$/.test(line) && line.split(/\\s+/).length <= 10) return true;
         return false;
       }
 
@@ -747,7 +763,7 @@ export function generateStandaloneHandoutHtml(input: StandaloneHtmlInput): strin
         var items = [];
         var seenKey = {};
         function addEntry(pageIdx, heading, sentenceIdx, snippet) {
-          var clean = String(heading || '').replace(/[\.\s·•_-]{3,}\d+\s*$/, '').trim();
+          var clean = String(heading || '').replace(/[\\.\\s·•_-]{3,}\\d+\\s*$/, '').trim();
           if (!clean) return;
           if (clean.length > 76) clean = clean.slice(0, 73).trim() + '…';
           var key = pageIdx + '|' + clean.toLowerCase();
@@ -763,9 +779,9 @@ export function generateStandaloneHandoutHtml(input: StandaloneHtmlInput): strin
 
         // First scan for explicit printed Table of Contents lines (e.g., "Eligibility ........ 3")
         activePages.forEach(function (txt) {
-          var lines = String(txt || '').split(/\n+/).map(function (l) { return l.trim(); }).filter(Boolean);
+          var lines = String(txt || '').split(/\\n+/).map(function (l) { return l.trim(); }).filter(Boolean);
           lines.forEach(function (line) {
-            var tocMatch = line.match(/^(.{3,72}?)\s*(?:[\.·•_\-]{2,}|\s{2,})(?:page\s*)?(\d{1,3})\s*$/i);
+            var tocMatch = line.match(/^(.{3,72}?)\\s*(?:[\\.·•_\\-]{2,}|\\s{2,})(?:page\\s*)?(\\d{1,3})\\s*$/i);
             if (tocMatch) {
               var targetPg = parseInt(tocMatch[2], 10) - 1;
               if (targetPg >= 0 && targetPg < activePages.length) {
@@ -777,7 +793,7 @@ export function generateStandaloneHandoutHtml(input: StandaloneHtmlInput): strin
 
         // Also automatically extract headings & section starts from every page
         activePages.forEach(function (txt, pageIdx) {
-          var lines = String(txt || '').split(/\n+/).map(function (l) { return l.trim(); }).filter(Boolean);
+          var lines = String(txt || '').split(/\\n+/).map(function (l) { return l.trim(); }).filter(Boolean);
           var sents = splitPageIntoSentences(txt);
           var foundOnPage = 0;
           lines.forEach(function (line, lineIdx) {
@@ -902,15 +918,21 @@ export function generateStandaloneHandoutHtml(input: StandaloneHtmlInput): strin
         currentPage = pageIdx;
         searchHighlightSentIdx = markSearchHit ? sentenceIdx : -1;
         renderPage();
-        if (readMode === 'studio' && studioAudio.duration) {
-          var ranges = computePageRanges(studioAudio.duration);
-          if (ranges[currentPage]) studioAudio.currentTime = ranges[currentPage].start;
-        }
+        followPageWithAudio(sentenceIdx);
         var targetSpan = pageTextEl.querySelector('[data-sent-idx="' + sentenceIdx + '"]');
         if (targetSpan) {
           targetSpan.scrollIntoView({ behavior: 'smooth', block: 'center' });
         } else {
           pageTextEl.scrollIntoView({ behavior: 'smooth', block: 'start' });
+        }
+      }
+
+      function followPageWithAudio(sentIdx) {
+        if (readMode === 'recorded') {
+          playRecordedPage(currentPage, playAutoTurn, sentIdx);
+        } else if (readMode === 'studio' && studioAudio.duration) {
+          var ranges = computePageRanges(studioAudio.duration);
+          if (ranges[currentPage]) studioAudio.currentTime = ranges[currentPage].start;
         }
       }
 
@@ -959,12 +981,9 @@ export function generateStandaloneHandoutHtml(input: StandaloneHtmlInput): strin
       }
 
       function stopReading() {
-        speechSession++;
+        playSession++;
         isReading = false;
         readMode = 'none';
-        if (window.speechSynthesis) {
-          try { window.speechSynthesis.cancel(); } catch (e) {}
-        }
         if (studioAudio && !studioAudio.paused) {
           try { studioAudio.pause(); } catch (e) {}
         }
@@ -1013,7 +1032,7 @@ export function generateStandaloneHandoutHtml(input: StandaloneHtmlInput): strin
           span.textContent = item.text;
           span.addEventListener('click', function () {
             searchHighlightSentIdx = -1;
-            speakPageSequence(currentPage, true, idx);
+            startReading(true, idx);
           });
           paraMap[item.paraIdx].appendChild(span);
           paraMap[item.paraIdx].appendChild(document.createTextNode(' '));
@@ -1027,7 +1046,20 @@ export function generateStandaloneHandoutHtml(input: StandaloneHtmlInput): strin
         var langName = langObj ? langObj.shortLabel : activeLang.toUpperCase();
         var yearPart = DATA.yearTag ? DATA.yearTag + ' · ' : '';
         docMetaEl.textContent = yearPart + activePages.length + (activePages.length === 1 ? ' page' : ' pages') + ' · Language: ' + langName;
+        updateAudioControls();
         renderTocAndSearch();
+      }
+
+      function hasAudioFor(code) {
+        return Boolean(recordings[code]) || (code === sourceLang && hasStudioAudio());
+      }
+
+      function updateAudioControls() {
+        var can = hasAudioFor(activeLang);
+        [playAllBtn, playPageBtn, followAlongBtn, speedSelect.parentNode.querySelector('label'), speedSelect, tapTip]
+          .forEach(function (el) { el.classList.toggle('hidden', !can); });
+        noAudioNote.classList.toggle('hidden', can);
+        if (recordings[activeLang]) studioAudio.classList.add('hidden');
       }
 
       async function tryBrowserOnDeviceTranslate(targetCode) {
@@ -1061,7 +1093,7 @@ export function generateStandaloneHandoutHtml(input: StandaloneHtmlInput): strin
 
         if (activeLang === sourceLang || (DATA.sourceLanguage === 'auto' && activeLang === 'en' && !translations[activeLang])) {
           activePages = pagesOriginal.slice();
-          if (hasStudioAudio()) {
+          if (hasStudioAudio() && !recordings[activeLang]) {
             studioAudio.src = getStudioAudioSrc();
             studioAudio.classList.remove('hidden');
           }
@@ -1103,80 +1135,92 @@ export function generateStandaloneHandoutHtml(input: StandaloneHtmlInput): strin
         renderPage();
       }
 
-      function speakPageSequence(startIdx, autoTurn, startSentenceIdx) {
-        if (!window.speechSynthesis) {
-          setStatus('Device speech reading is not supported in this browser.', 'warn');
+      function sentenceWeights(from, to) {
+        return currentPageSentences.slice(from, to).map(function (x) { return Math.max(8, x.text.length); });
+      }
+
+      function spansFor(rec, duration) {
+        return rec.spans && rec.spans.length
+          ? rec.spans
+          : [{ from: 0, to: currentPageSentences.length, start: 0, end: duration }];
+      }
+
+      function timeOfSentence(rec, sentIdx, duration) {
+        var spans = spansFor(rec, duration);
+        for (var i = 0; i < spans.length; i++) {
+          if (sentIdx < spans[i].to) {
+            var w = sentenceWeights(spans[i].from, spans[i].to);
+            var total = w.reduce(function (a, b) { return a + b; }, 0) || 1;
+            var before = w.slice(0, sentIdx - spans[i].from).reduce(function (a, b) { return a + b; }, 0);
+            return spans[i].start + (before / total) * (spans[i].end - spans[i].start);
+          }
+        }
+        return 0;
+      }
+
+      function sentenceAtTime(rec, t, duration) {
+        var spans = spansFor(rec, duration);
+        for (var i = 0; i < spans.length; i++) {
+          if (t < spans[i].end || i === spans.length - 1) {
+            var w = sentenceWeights(spans[i].from, spans[i].to);
+            var total = w.reduce(function (a, b) { return a + b; }, 0) || 1;
+            var target = ((t - spans[i].start) / Math.max(0.05, spans[i].end - spans[i].start)) * total;
+            var acc = 0;
+            for (var j = 0; j < w.length; j++) {
+              acc += w[j];
+              if (target < acc) return spans[i].from + j;
+            }
+            return spans[i].to - 1;
+          }
+        }
+        return 0;
+      }
+
+      function playRecordedPage(pageIdx, autoTurn, sentIdx) {
+        stopReading();
+        var pages = recordings[activeLang];
+        while (autoTurn && pageIdx < activePages.length && !String(activePages[pageIdx] || '').trim()) pageIdx++;
+        if (pageIdx >= activePages.length) {
+          setStatus('Finished playing all pages.', 'ok');
           return;
         }
-        stopReading();
-        var mySession = ++speechSession;
+        currentPage = pageIdx;
+        renderPage();
+        var rec = pages[pageIdx];
+        if (!rec) {
+          setStatus('Page ' + (pageIdx + 1) + ' has not been recorded yet. You can still read it below.', 'warn');
+          return;
+        }
+        var mySession = playSession;
+        playAutoTurn = autoTurn;
         isReading = true;
-        readMode = 'speech';
+        readMode = 'recorded';
         stopBtn.classList.remove('hidden');
         pageTextEl.classList.add('reading');
-
-        var bcp = (langByCode[activeLang] && langByCode[activeLang].bcp47) || 'en-US';
-        var rate = parseFloat(speedSelect.value || '1') || 1;
-
-        function speakPage(idx, firstSentIdx) {
-          if (mySession !== speechSession || !isReading) return;
-          if (idx >= activePages.length) {
-            stopReading();
-            setStatus('Finished reading all pages.', 'ok');
-            return;
-          }
-          currentPage = idx;
-          renderPage();
-          pageTextEl.classList.add('reading');
-          setStatus('Reading Page ' + (idx + 1) + ' of ' + activePages.length + (autoTurn ? ' (pages turn automatically)…' : '…'), '');
-
-          var sents = currentPageSentences.slice();
-
-          function speakSentence(sIdx) {
-            if (mySession !== speechSession || !isReading) return;
-            if (sIdx >= sents.length) {
-              if (autoTurn && idx + 1 < activePages.length) {
-                speakPage(idx + 1, 0);
-              } else {
-                stopReading();
-              }
-              return;
-            }
-            var sentenceText = sents[sIdx].text;
-            updateFollowAlongHighlight(sIdx, null);
-            var utter = new SpeechSynthesisUtterance(sentenceText);
-            utter.lang = bcp;
-            utter.rate = rate;
-            utter.onboundary = function (ev) {
-              if (mySession !== speechSession || !isReading || !followAlongEnabled) return;
-              if (ev.name === 'word' || typeof ev.charIndex === 'number') {
-                var start = ev.charIndex || 0;
-                var len = ev.charLength || 0;
-                if (!len) {
-                  var rest = sentenceText.slice(start);
-                  var m = rest.match(/^\S+/);
-                  len = m ? m[0].length : 0;
-                }
-                if (len > 0) {
-                  updateFollowAlongHighlight(sIdx, { sentIdx: sIdx, start: start, end: Math.min(sentenceText.length, start + len) });
-                }
-              }
-            };
-            utter.onend = function () {
-              if (mySession !== speechSession || !isReading) return;
-              speakSentence(sIdx + 1);
-            };
-            utter.onerror = function () {
-              if (mySession !== speechSession) return;
-              stopReading();
-            };
-            window.speechSynthesis.speak(utter);
-          }
-
-          speakSentence(firstSentIdx || 0);
+        setStatus('Playing page ' + (pageIdx + 1) + ' of ' + activePages.length + '…', 'ok');
+        if (sentIdx) {
+          studioAudio.addEventListener('loadedmetadata', function () {
+            if (mySession === playSession) studioAudio.currentTime = timeOfSentence(rec, sentIdx, studioAudio.duration);
+          }, { once: true });
         }
+        studioAudio.src = rec.src;
+        studioAudio.playbackRate = parseFloat(speedSelect.value || '1') || 1;
+        updateFollowAlongHighlight(sentIdx || 0, null);
+        studioAudio.play().catch(function () { reportAudioProblem(mySession); });
+      }
 
-        speakPage(startIdx, startSentenceIdx || 0);
+      function reportAudioProblem(session) {
+        if (session !== playSession) return;
+        stopReading();
+        setStatus('The recording could not be loaded. Check your connection, then tap Listen to try again.', 'warn');
+      }
+
+      function startReading(autoTurn, sentIdx) {
+        if (recordings[activeLang]) {
+          playRecordedPage(currentPage, autoTurn, sentIdx);
+        } else {
+          playStudioAudioFromCurrentPage(autoTurn, sentIdx);
+        }
       }
 
       function syncStudioSentenceHighlight(t, pageRange) {
@@ -1199,13 +1243,15 @@ export function generateStandaloneHandoutHtml(input: StandaloneHtmlInput): strin
         }
       }
 
-      function playStudioAudioFromCurrentPage() {
+      function playStudioAudioFromCurrentPage(autoTurn, sentIdx) {
         if (!hasStudioAudio()) return false;
         if (activeLang !== sourceLang) return false;
         stopReading();
         studioAudio.src = getStudioAudioSrc();
         studioAudio.classList.remove('hidden');
         studioAudio.playbackRate = parseFloat(speedSelect.value || '1') || 1;
+        var mySession = playSession;
+        playAutoTurn = autoTurn;
         isReading = true;
         readMode = 'studio';
         stopBtn.classList.remove('hidden');
@@ -1213,15 +1259,15 @@ export function generateStandaloneHandoutHtml(input: StandaloneHtmlInput): strin
 
         var startPlayback = function () {
           var dur = studioAudio.duration && isFinite(studioAudio.duration) ? studioAudio.duration : 0;
-          if (dur > 0 && currentPage > 0) {
-            var ranges = computePageRanges(dur);
-            if (ranges[currentPage]) {
-              studioAudio.currentTime = ranges[currentPage].start;
-            }
+          var range = dur > 0 ? computePageRanges(dur)[currentPage] : null;
+          if (range && (currentPage > 0 || sentIdx)) {
+            studioAudio.currentTime = timeOfSentence(
+              { spans: [{ from: 0, to: currentPageSentences.length, start: range.start, end: range.end }] },
+              sentIdx || 0,
+              dur
+            );
           }
-          studioAudio.play().catch(function () {
-            speakPageSequence(currentPage, true, 0);
-          });
+          studioAudio.play().catch(function () { reportAudioProblem(mySession); });
           setStatus('Playing studio audio with Follow Along…', 'ok');
         };
 
@@ -1234,13 +1280,23 @@ export function generateStandaloneHandoutHtml(input: StandaloneHtmlInput): strin
       }
 
       studioAudio.addEventListener('timeupdate', function () {
-        if (readMode !== 'studio' || studioAudio.paused) return;
+        if (readMode === 'none' || studioAudio.paused) return;
         var dur = studioAudio.duration;
         if (!dur || !isFinite(dur)) return;
+        if (readMode === 'recorded') {
+          var rec = recordings[activeLang][currentPage];
+          var sent = sentenceAtTime(rec, studioAudio.currentTime, dur);
+          if (sent !== activeSentenceIdx) updateFollowAlongHighlight(sent, null);
+          return;
+        }
         var ranges = computePageRanges(dur);
         var t = studioAudio.currentTime;
         for (var i = 0; i < ranges.length; i++) {
           if (t >= ranges[i].start && t < ranges[i].end) {
+            if (currentPage !== i && !playAutoTurn) {
+              stopReading();
+              return;
+            }
             if (currentPage !== i) {
               currentPage = i;
               activeSentenceIdx = -1;
@@ -1254,18 +1310,25 @@ export function generateStandaloneHandoutHtml(input: StandaloneHtmlInput): strin
       });
 
       studioAudio.addEventListener('ended', function () {
+        if (readMode === 'recorded') {
+          if (playAutoTurn) {
+            playRecordedPage(currentPage + 1, true, 0);
+          } else {
+            stopReading();
+            setStatus('Finished this page.', 'ok');
+          }
+          return;
+        }
         stopReading();
         setStatus('Finished playing studio audio.', 'ok');
       });
 
       playAllBtn.addEventListener('click', function () {
-        if (!playStudioAudioFromCurrentPage()) {
-          speakPageSequence(currentPage, true, 0);
-        }
+        startReading(true, 0);
       });
 
       playPageBtn.addEventListener('click', function () {
-        speakPageSequence(currentPage, false, 0);
+        startReading(false, 0);
       });
 
       stopBtn.addEventListener('click', function () {
@@ -1317,10 +1380,7 @@ export function generateStandaloneHandoutHtml(input: StandaloneHtmlInput): strin
           currentPage--;
           searchHighlightSentIdx = -1;
           renderPage();
-          if (readMode === 'studio' && studioAudio.duration) {
-            var ranges = computePageRanges(studioAudio.duration);
-            if (ranges[currentPage]) studioAudio.currentTime = ranges[currentPage].start;
-          }
+          followPageWithAudio(0);
         }
       });
 
@@ -1329,10 +1389,7 @@ export function generateStandaloneHandoutHtml(input: StandaloneHtmlInput): strin
           currentPage++;
           searchHighlightSentIdx = -1;
           renderPage();
-          if (readMode === 'studio' && studioAudio.duration) {
-            var ranges = computePageRanges(studioAudio.duration);
-            if (ranges[currentPage]) studioAudio.currentTime = ranges[currentPage].start;
-          }
+          followPageWithAudio(0);
         }
       });
 
@@ -1379,7 +1436,7 @@ export function generateStandaloneHandoutHtml(input: StandaloneHtmlInput): strin
         var subSpan = document.createElement('span');
         subSpan.className = 'lang-btn-sub';
         var isBundled = code === sourceLang || Boolean(translations[code]);
-        subSpan.textContent = isBundled ? 'Instant offline ready' : 'Read & listen';
+        subSpan.textContent = hasAudioFor(code) ? 'Read & listen' : isBundled ? 'Read' : 'Read (browser translation)';
         btn.appendChild(mainSpan);
         btn.appendChild(subSpan);
         btn.addEventListener('click', function () { openReaderWithLang(code); });

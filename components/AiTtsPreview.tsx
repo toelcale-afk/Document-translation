@@ -27,6 +27,7 @@ import {
   Search,
 } from 'lucide-react';
 import { DocumentLanguage, Voice, VoiceEqSettings } from '../types';
+import { aiRequestHeaders } from '../utils/geminiKey';
 import AudioVisualizer from './AudioVisualizer';
 import {
   EQ_BANDS,
@@ -47,7 +48,6 @@ import {
   loadHandoutMediaFromVault,
   saveHandoutMediaToVault,
 } from '../utils/localAudioVault';
-import { publishLiveReaderAudio } from '../utils/handoutStorage';
 
 interface AiTtsPreviewProps {
   text: string;
@@ -317,9 +317,6 @@ const AiTtsPreview: React.FC<AiTtsPreviewProps> = ({
       perPageWavBlobs: perPageBlobs,
       pageRanges: pageRangesRef.current,
     });
-    if (fullWavBlob) {
-      void publishLiveReaderAudio(handoutId, fullWavBlob);
-    }
     onAudioSavedToVault?.({
       durationSec: fullBuf ? fullBuf.duration : 0,
       pageCount: Object.keys(perPageBlobs).length,
@@ -396,7 +393,6 @@ const AiTtsPreview: React.FC<AiTtsPreviewProps> = ({
 
         const pageCount = Object.keys(restoredPerPage).length;
         if (saved.fullWavBlob) {
-          void publishLiveReaderAudio(handoutId, saved.fullWavBlob);
           onAudioSavedToVault?.({
             durationSec: restoredFull ? restoredFull.duration : 0,
             pageCount,
@@ -644,7 +640,7 @@ const AiTtsPreview: React.FC<AiTtsPreviewProps> = ({
       for (let attempt = 0; attempt < 2; attempt++) {
         response = await fetch('/api/tts-preview', {
           method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
+          headers: aiRequestHeaders(),
           signal,
           body: JSON.stringify({
             voiceName: voiceToUse,
