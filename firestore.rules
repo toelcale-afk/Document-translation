@@ -1,0 +1,301 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Pillar 0: Global default-deny safety net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // Reusable hardened primitives
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerifiedUser() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function isValidEq(eq) {
+      return eq is map
+        && eq.keys().hasAll(['bass', 'warmth', 'presence', 'clarity', 'air', 'pitchShift', 'speed'])
+        && eq.keys().hasOnly(['bass', 'warmth', 'presence', 'clarity', 'air', 'pitchShift', 'speed'])
+        && eq.bass is number && eq.bass >= -12 && eq.bass <= 12
+        && eq.warmth is number && eq.warmth >= -12 && eq.warmth <= 12
+        && eq.presence is number && eq.presence >= -12 && eq.presence <= 12
+        && eq.clarity is number && eq.clarity >= -12 && eq.clarity <= 12
+        && eq.air is number && eq.air >= -12 && eq.air <= 12
+        && eq.pitchShift is number && eq.pitchShift >= -6 && eq.pitchShift <= 6
+        && eq.speed is number && eq.speed >= 0.75 && eq.speed <= 1.35;
+    }
+
+    function isValidStringList(arr, maxItems, maxItemChars) {
+      return arr is list
+        && arr.size() <= maxItems
+        && (arr.size() == 0 || (arr[0] is string && arr[0].size() <= maxItemChars));
+    }
+
+    function isValidIntList(arr, maxItems) {
+      return arr is list
+        && arr.size() <= maxItems
+        && (arr.size() == 0 || (arr[0] is int && arr[0] >= 0 && arr[0] < 50));
+    }
+
+    function isValidHandout(data) {
+      return data.keys().hasAll([
+          'ownerId', 'title', 'yearTag', 'sourceLink', 'scriptId', 'webAppUrl',
+          'driveAudioLink', 'voiceName', 'styleDirection', 'language', 'caption',
+          'webappShowLangPicker', 'webappFeaturedLangs', 'eq', 'pages',
+          'previousPages', 'changedPageIndices', 'versionNumber', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'ownerId', 'title', 'yearTag', 'sourceLink', 'scriptId', 'webAppUrl',
+          'driveAudioLink', 'voiceName', 'styleDirection', 'language', 'caption',
+          'webappShowLangPicker', 'webappFeaturedLangs', 'eq', 'pages',
+          'previousPages', 'changedPageIndices', 'versionNumber', 'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.ownerId)
+        && data.ownerId == request.auth.uid
+        && data.title is string && data.title.size() >= 1 && data.title.size() <= 120
+        && data.yearTag is string && data.yearTag.size() <= 24
+        && data.sourceLink is string && data.sourceLink.size() <= 1000
+        && data.scriptId is string && data.scriptId.size() <= 160
+        && data.webAppUrl is string && data.webAppUrl.size() <= 1000
+        && data.driveAudioLink is string && data.driveAudioLink.size() <= 1000
+        && data.voiceName is string && data.voiceName.size() <= 80
+        && data.styleDirection is string && data.styleDirection.size() <= 300
+        && data.language is string && data.language.size() <= 24
+        && data.caption is string && data.caption.size() <= 120
+        && data.webappShowLangPicker is bool
+        && isValidStringList(data.webappFeaturedLangs, 20, 24)
+        && isValidEq(data.eq)
+        && isValidStringList(data.pages, 50, 15000)
+        && isValidStringList(data.previousPages, 50, 15000)
+        && isValidIntList(data.changedPageIndices, 50)
+        && data.versionNumber is int && data.versionNumber >= 1 && data.versionNumber <= 10000
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidRevision(data, handoutId) {
+      return data.keys().hasAll([
+          'ownerId', 'handoutId', 'yearTag', 'versionNumber',
+          'summary', 'pages', 'changedPageIndices', 'createdAt'
+        ])
+        && data.keys().hasOnly([
+          'ownerId', 'handoutId', 'yearTag', 'versionNumber',
+          'summary', 'pages', 'changedPageIndices', 'createdAt'
+        ])
+        && isValidId(data.ownerId)
+        && data.ownerId == request.auth.uid
+        && isValidId(data.handoutId)
+        && data.handoutId == handoutId
+        && data.yearTag is string && data.yearTag.size() <= 24
+        && data.versionNumber is int && data.versionNumber >= 1 && data.versionNumber <= 10000
+        && data.summary is string && data.summary.size() <= 300
+        && isValidStringList(data.pages, 50, 15000)
+        && isValidIntList(data.changedPageIndices, 50)
+        && data.createdAt is timestamp;
+    }
+
+    function isValidPersonalVoice(data) {
+      return data.keys().hasAll([
+          'ownerId', 'name', 'baseVoice', 'styleDirection', 'eq', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'ownerId', 'name', 'baseVoice', 'styleDirection', 'eq', 'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.ownerId)
+        && data.ownerId == request.auth.uid
+        && data.name is string && data.name.size() >= 1 && data.name.size() <= 80
+        && data.baseVoice is string && data.baseVoice.size() >= 1 && data.baseVoice.size() <= 80
+        && data.styleDirection is string && data.styleDirection.size() <= 300
+        && isValidEq(data.eq)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidPublishedHandout(data) {
+      return data.keys().hasAll([
+          'ownerId', 'title', 'yearTag', 'sourceLink', 'driveAudioLink',
+          'voiceName', 'styleDirection', 'language', 'webappShowLangPicker',
+          'webappFeaturedLangs', 'eq', 'pages', 'versionNumber', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'ownerId', 'title', 'yearTag', 'sourceLink', 'driveAudioLink',
+          'voiceName', 'styleDirection', 'language', 'webappShowLangPicker',
+          'webappFeaturedLangs', 'eq', 'pages', 'versionNumber', 'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.ownerId)
+        && data.ownerId == request.auth.uid
+        && data.title is string && data.title.size() >= 1 && data.title.size() <= 120
+        && data.yearTag is string && data.yearTag.size() <= 24
+        && data.sourceLink is string && data.sourceLink.size() <= 1000
+        && data.driveAudioLink is string && data.driveAudioLink.size() <= 1000
+        && data.voiceName is string && data.voiceName.size() <= 80
+        && data.styleDirection is string && data.styleDirection.size() <= 300
+        && data.language is string && data.language.size() <= 24
+        && data.webappShowLangPicker is bool
+        && isValidStringList(data.webappFeaturedLangs, 20, 24)
+        && isValidEq(data.eq)
+        && isValidStringList(data.pages, 50, 15000)
+        && data.versionNumber is int && data.versionNumber >= 1 && data.versionNumber <= 10000
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isParentHandoutOwner(handoutId) {
+      return exists(/databases/$(database)/documents/handouts/$(handoutId))
+        && get(/databases/$(database)/documents/handouts/$(handoutId)).data.ownerId == request.auth.uid;
+    }
+
+    function isParentHandoutOwnerAfter(handoutId) {
+      return existsAfter(/databases/$(database)/documents/handouts/$(handoutId))
+        && getAfter(/databases/$(database)/documents/handouts/$(handoutId)).data.ownerId == request.auth.uid;
+    }
+
+    // Collection: /handouts/{handoutId}
+    match /handouts/{handoutId} {
+      allow get: if isSignedIn()
+        && isValidId(handoutId)
+        && (resource == null || existing().ownerId == request.auth.uid);
+
+      allow list: if isSignedIn()
+        && existing().ownerId == request.auth.uid;
+
+      allow create: if isVerifiedUser()
+        && isValidId(handoutId)
+        && isValidHandout(incoming())
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+
+      allow update: if isVerifiedUser()
+        && isValidId(handoutId)
+        && isValidHandout(incoming())
+        && existing().ownerId == request.auth.uid
+        && incoming().ownerId == existing().ownerId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          // Action: Update handout content, voice settings, or annual rollover revision
+          incoming().diff(existing()).affectedKeys().hasOnly([
+            'title', 'yearTag', 'sourceLink', 'scriptId', 'webAppUrl',
+            'driveAudioLink', 'voiceName', 'styleDirection', 'language', 'caption',
+            'webappShowLangPicker', 'webappFeaturedLangs', 'eq', 'pages',
+            'previousPages', 'changedPageIndices', 'versionNumber', 'updatedAt'
+          ])
+        );
+
+      allow delete: if isVerifiedUser()
+        && isValidId(handoutId)
+        && existing().ownerId == request.auth.uid;
+
+      // Subcollection: /handouts/{handoutId}/revisions/{revisionId}
+      match /revisions/{revisionId} {
+        allow get: if isSignedIn()
+          && isValidId(handoutId)
+          && isValidId(revisionId)
+          && (resource == null || existing().ownerId == request.auth.uid)
+          && isParentHandoutOwner(handoutId);
+
+        allow list: if isSignedIn()
+          && existing().ownerId == request.auth.uid
+          && isParentHandoutOwner(handoutId);
+
+        allow create: if isVerifiedUser()
+          && isValidId(handoutId)
+          && isValidId(revisionId)
+          && isValidRevision(incoming(), handoutId)
+          && incoming().createdAt == request.time
+          && isParentHandoutOwnerAfter(handoutId);
+
+        allow update: if false;
+
+        allow delete: if isVerifiedUser()
+          && isValidId(handoutId)
+          && isValidId(revisionId)
+          && existing().ownerId == request.auth.uid
+          && isParentHandoutOwner(handoutId);
+      }
+    }
+
+    // Collection: /personalVoices/{voiceId}
+    match /personalVoices/{voiceId} {
+      allow get: if isSignedIn()
+        && isValidId(voiceId)
+        && (resource == null || existing().ownerId == request.auth.uid);
+
+      allow list: if isSignedIn()
+        && existing().ownerId == request.auth.uid;
+
+      allow create: if isVerifiedUser()
+        && isValidId(voiceId)
+        && isValidPersonalVoice(incoming())
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+
+      allow update: if isVerifiedUser()
+        && isValidId(voiceId)
+        && isValidPersonalVoice(incoming())
+        && existing().ownerId == request.auth.uid
+        && incoming().ownerId == existing().ownerId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          // Action: Update personal voice tuning
+          incoming().diff(existing()).affectedKeys().hasOnly([
+            'name', 'baseVoice', 'styleDirection', 'eq', 'updatedAt'
+          ])
+        );
+
+      allow delete: if isVerifiedUser()
+        && isValidId(voiceId)
+        && existing().ownerId == request.auth.uid;
+    }
+
+    // Collection: /publishedHandouts/{handoutId} (Public read-by-exact-ID for QR reader links; no list/scraping)
+    match /publishedHandouts/{handoutId} {
+      allow get: if isValidId(handoutId);
+
+      allow list: if false;
+
+      allow create: if isVerifiedUser()
+        && isValidId(handoutId)
+        && isValidPublishedHandout(incoming())
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+
+      allow update: if isVerifiedUser()
+        && isValidId(handoutId)
+        && isValidPublishedHandout(incoming())
+        && existing().ownerId == request.auth.uid
+        && incoming().ownerId == existing().ownerId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          // Action: Publish updated live reader snapshot
+          incoming().diff(existing()).affectedKeys().hasOnly([
+            'title', 'yearTag', 'sourceLink', 'driveAudioLink',
+            'voiceName', 'styleDirection', 'language', 'webappShowLangPicker',
+            'webappFeaturedLangs', 'eq', 'pages', 'versionNumber', 'updatedAt'
+          ])
+        );
+
+      allow delete: if isVerifiedUser()
+        && isValidId(handoutId)
+        && existing().ownerId == request.auth.uid;
+    }
+  }
+}

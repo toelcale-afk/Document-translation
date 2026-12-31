@@ -1,0 +1,329 @@
+{
+  "entities": {
+    "Handout": {
+      "title": "Handout",
+      "description": "A saved CP Center document handout with page-by-page text, previous baseline pages for next-year diffing, voice/EQ settings, and Apps Script/QR configuration.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Firebase Auth UID of the staff owner."
+        },
+        "title": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120,
+          "description": "Handout title."
+        },
+        "yearTag": {
+          "type": "string",
+          "maxLength": 24,
+          "description": "Year or edition label such as 2026 or 2027."
+        },
+        "sourceLink": {
+          "type": "string",
+          "maxLength": 1000,
+          "description": "Optional Google Docs, OneDrive, or Canva link."
+        },
+        "scriptId": {
+          "type": "string",
+          "maxLength": 160,
+          "description": "Google Apps Script project ID."
+        },
+        "webAppUrl": {
+          "type": "string",
+          "maxLength": 1000,
+          "description": "Deployed Google Apps Script web app /exec URL."
+        },
+        "driveAudioLink": {
+          "type": "string",
+          "maxLength": 1000,
+          "description": "Optional Google Drive WAV audio link or file ID."
+        },
+        "voiceName": {
+          "type": "string",
+          "maxLength": 80,
+          "description": "Selected Google TTS voice name."
+        },
+        "styleDirection": {
+          "type": "string",
+          "maxLength": 300,
+          "description": "Voice tone and pacing direction."
+        },
+        "language": {
+          "type": "string",
+          "maxLength": 24,
+          "description": "Primary document language code."
+        },
+        "caption": {
+          "type": "string",
+          "maxLength": 120,
+          "description": "Printable QR code caption."
+        },
+        "webappShowLangPicker": {
+          "type": "boolean",
+          "description": "Whether the QR reader prompts clients to choose a language."
+        },
+        "webappFeaturedLangs": {
+          "type": "array",
+          "description": "Featured client language codes (max 20)."
+        },
+        "eq": {
+          "type": "object",
+          "description": "7-field voice equalizer, pitchShift, and speaking speed settings."
+        },
+        "pages": {
+          "type": "array",
+          "description": "Current page-by-page document text array (max 50 pages)."
+        },
+        "previousPages": {
+          "type": "array",
+          "description": "Previous version page-by-page text used automatically for next-year sentence diffing (max 50 pages)."
+        },
+        "changedPageIndices": {
+          "type": "array",
+          "description": "Zero-based page indices changed in the latest update (max 50 items)."
+        },
+        "versionNumber": {
+          "type": "integer",
+          "description": "Monotonically increasing revision number starting at 1."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when the handout was created."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when the handout was last updated."
+        }
+      },
+      "required": [
+        "ownerId",
+        "title",
+        "yearTag",
+        "sourceLink",
+        "scriptId",
+        "webAppUrl",
+        "driveAudioLink",
+        "voiceName",
+        "styleDirection",
+        "language",
+        "caption",
+        "webappShowLangPicker",
+        "webappFeaturedLangs",
+        "eq",
+        "pages",
+        "previousPages",
+        "changedPageIndices",
+        "versionNumber",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "HandoutRevision": {
+      "title": "HandoutRevision",
+      "description": "An immutable historical revision snapshot of a handout stored for year-over-year comparison and rollback.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "handoutId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "yearTag": {
+          "type": "string",
+          "maxLength": 24
+        },
+        "versionNumber": {
+          "type": "integer"
+        },
+        "summary": {
+          "type": "string",
+          "maxLength": 300
+        },
+        "pages": {
+          "type": "array"
+        },
+        "changedPageIndices": {
+          "type": "array"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "ownerId",
+        "handoutId",
+        "yearTag",
+        "versionNumber",
+        "summary",
+        "pages",
+        "changedPageIndices",
+        "createdAt"
+      ]
+    },
+    "PersonalVoice": {
+      "title": "PersonalVoice",
+      "description": "A saved personal voice profile with base voice, style direction, and EQ settings.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80
+        },
+        "baseVoice": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80
+        },
+        "styleDirection": {
+          "type": "string",
+          "maxLength": 300
+        },
+        "eq": {
+          "type": "object"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "ownerId",
+        "name",
+        "baseVoice",
+        "styleDirection",
+        "eq",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "PublishedHandout": {
+      "title": "PublishedHandout",
+      "description": "Public read-only snapshot of a CP Center handout served by the built-in Live Reader page when clients scan a QR code.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "title": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "yearTag": {
+          "type": "string",
+          "maxLength": 24
+        },
+        "sourceLink": {
+          "type": "string",
+          "maxLength": 1000
+        },
+        "driveAudioLink": {
+          "type": "string",
+          "maxLength": 1000
+        },
+        "voiceName": {
+          "type": "string",
+          "maxLength": 80
+        },
+        "styleDirection": {
+          "type": "string",
+          "maxLength": 300
+        },
+        "language": {
+          "type": "string",
+          "maxLength": 24
+        },
+        "webappShowLangPicker": {
+          "type": "boolean"
+        },
+        "webappFeaturedLangs": {
+          "type": "array"
+        },
+        "eq": {
+          "type": "object"
+        },
+        "pages": {
+          "type": "array"
+        },
+        "versionNumber": {
+          "type": "integer"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "ownerId",
+        "title",
+        "yearTag",
+        "sourceLink",
+        "driveAudioLink",
+        "voiceName",
+        "styleDirection",
+        "language",
+        "webappShowLangPicker",
+        "webappFeaturedLangs",
+        "eq",
+        "pages",
+        "versionNumber",
+        "createdAt",
+        "updatedAt"
+      ]
+    }
+  },
+  "firestore": {
+    "/handouts/{handoutId}": {
+      "schema": {
+        "$ref": "#/entities/Handout"
+      },
+      "description": "Staff-owned saved CP Center handouts with page text, previous baseline pages, and voice/QR configuration."
+    },
+    "/handouts/{handoutId}/revisions/{revisionId}": {
+      "schema": {
+        "$ref": "#/entities/HandoutRevision"
+      },
+      "description": "Immutable year-over-year revision snapshots belonging to a parent handout."
+    },
+    "/personalVoices/{voiceId}": {
+      "schema": {
+        "$ref": "#/entities/PersonalVoice"
+      },
+      "description": "Staff-owned saved voice profiles."
+    },
+    "/publishedHandouts/{handoutId}": {
+      "schema": {
+        "$ref": "#/entities/PublishedHandout"
+      },
+      "description": "Public read-by-ID snapshots powering the built-in Live Reader QR page."
+    }
+  }
+}
