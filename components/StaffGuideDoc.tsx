@@ -113,6 +113,7 @@ function buildPrintableGuideHtml(): string {
 
   <h2>03. Step 1: Add &amp; Translate Documents</h2>
   <ol>
+    <li><strong>See a finished one first (optional):</strong> Click <strong>Open sample page</strong> at the top of the Handout Pipeline. It opens a finished English and Spanish handout and needs no key.</li>
     <li><strong>Add your handout:</strong> Upload a PDF (keeps visual page images so visitors see the real flyer), upload a Word/TXT file, paste a public Google Doc link and click Import, or paste text directly.</li>
     <li><strong>Set Title &amp; Year:</strong> Enter a clear Handout Title and Year Tag (shown in your library and on the downloads you keep).</li>
     <li><strong>Optional Translation Coach:</strong> Choose Offline Dictionary/Browser or AI Translation Coach, pick a target language (27 languages including Spanish, White Hmong, Green Hmong, Swahili, and Wisconsin Indigenous languages), and click <strong>Run All Checks</strong> to review any flagged spots before applying the translation.</li>
@@ -527,6 +528,10 @@ const StaffGuideDoc: React.FC<StaffGuideDocProps> = ({ onNavigateTab }) => {
                 <li>
                   <strong className="text-zinc-900 dark:text-white">Sign in with Google (top bar of Handout Pipeline):</strong>{' '}
                   Signing in saves every handout and revision history to your Firebase cloud library so any team member can reopen and update it next year. Even without signing in, drafts auto-save in your browser.
+                </li>
+                <li>
+                  <strong className="text-zinc-900 dark:text-white">See a finished one first (optional):</strong>{' '}
+                  Click <strong>Open sample page</strong> at the top of the Handout Pipeline. It opens a finished English and Spanish handout and needs no key.
                 </li>
                 <li>
                   <strong className="text-zinc-900 dark:text-white">Load your handout:</strong>{' '}

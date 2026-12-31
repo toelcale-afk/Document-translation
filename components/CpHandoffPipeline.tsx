@@ -140,6 +140,7 @@ import {
 import { loadTranslationMemory, translateWithMemory } from '../utils/translationMemory';
 import AiTtsPreview from './AiTtsPreview';
 import { APPS_SCRIPT_STEPS, buildCanvaCodePrompt } from '../utils/copyPasteGuide';
+import { SAMPLE_HANDOUT } from '../utils/sampleHandout';
 import GeminiKeySettings from './GeminiKeySettings';
 import RecordingsPanel from './RecordingsPanel';
 import LiveHandoutReader from './LiveHandoutReader';
@@ -5822,17 +5823,33 @@ function getAudioPayload(customText, targetLangCode) {
     window.setTimeout(() => setCopiedCode(null), 2000);
   };
 
-  const handleLoadSampleTemplate = () => {
-    const sampleText =
-      'Welcome to the CP Center! Our drop-in resource desk is open Monday through Friday from 8:30 AM to 4:30 PM. Scan this handout anytime to listen to updates, schedule changes, and support services in your preferred language.';
-    setDocTitle('CP Center Welcome & Hours');
-    setSourceLink('https://docs.google.com/document/d/1CPCenterSampleWelcomeGuide2026/edit');
-    setDocText(sampleText);
-    setDocPages([sampleText]);
-    setDocPageImages([]);
-    setCaption('Scan to listen & read — CP Center');
+  const handleOpenSample = async () => {
+    // Keep whatever is open now before the sample takes its place.
+    if (docText.trim() && activeHandoutId !== SAMPLE_HANDOUT.id) {
+      await handleSaveCurrentHandout({ silent: true, summary: 'Saved before opening the sample' });
+    }
+    await saveTranslation({
+      handoutId: SAMPLE_HANDOUT.id,
+      lang: 'es',
+      pages: SAMPLE_HANDOUT.pages.map((p) => ({ source: p.en, text: p.es })),
+    }).catch(() => {});
+    const pages = SAMPLE_HANDOUT.pages.map((p) => p.en);
+    handleStartNewHandout();
+    setActiveHandoutId(SAMPLE_HANDOUT.id);
+    setDocTitle(SAMPLE_HANDOUT.title);
+    setCaption(SAMPLE_HANDOUT.caption);
+    setDocPages(pages);
+    setDocText(pages.join('\n\n'));
+    setLanguage('en');
+    setWebappFeaturedLangs(['en', 'es']);
+    setWebappShowLangPicker(true);
     setImportError(null);
-    setImportStatus('Loaded sample handout template. Replace the link and text with your real document.');
+    setImportStatus(null);
+    setStep3Mode('html');
+    setLibraryNotice(
+      'This is a finished sample in English and Spanish. Try it in the preview below. To hear it, add your Google key and click Record all.'
+    );
+    goToStage(3);
   };
 
   const step1Done = docText.trim().length > 0 || sourceLink.trim().length > 0;
@@ -5989,10 +6006,10 @@ function getAudioPayload(customText, targetLangCode) {
 
             <button
               type="button"
-              onClick={handleLoadSampleTemplate}
+              onClick={() => void handleOpenSample()}
               className="px-3 py-2 rounded-lg border border-zinc-200 dark:border-zinc-800 bg-white dark:bg-zinc-900 hover:bg-zinc-50 dark:hover:bg-zinc-800 text-xs font-medium text-zinc-600 dark:text-zinc-300 transition-colors whitespace-nowrap"
             >
-              Sample
+              Open sample page
             </button>
           </div>
         </div>
