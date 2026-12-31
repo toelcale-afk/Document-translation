@@ -140,6 +140,7 @@ import {
 import { loadTranslationMemory, translateWithMemory } from '../utils/translationMemory';
 import AiTtsPreview from './AiTtsPreview';
 import { APPS_SCRIPT_STEPS, buildCanvaCodePrompt } from '../utils/copyPasteGuide';
+import { buildWebsitePreviewHtml } from '../utils/websitePreview';
 import { SAMPLE_HANDOUT } from '../utils/sampleHandout';
 import GeminiKeySettings from './GeminiKeySettings';
 import RecordingsPanel from './RecordingsPanel';
@@ -2058,6 +2059,14 @@ const CpHandoffPipeline: React.FC<CpHandoffPipelineProps> = ({
     caption,
     docText,
   ]);
+
+  const websitePreviewHtml = useMemo(
+    () =>
+      standaloneHtml
+        ? buildWebsitePreviewHtml(docTitle.trim() || 'CP Center Handout', pageName, standaloneHtml)
+        : '',
+    [standaloneHtml, docTitle, pageName]
+  );
 
   const standaloneHtmlSizeLabel = useMemo(() => {
     if (!standaloneHtml) return '';
@@ -5847,7 +5856,7 @@ function getAudioPayload(customText, targetLangCode) {
     setImportStatus(null);
     setStep3Mode('html');
     setLibraryNotice(
-      'This is a finished sample in English and Spanish. Try it in the preview below. To hear it, add your Google key and click Record all.'
+      'This is a finished sample in English and Spanish. Try it in the preview below, or see it on an example website in Step 4. To hear it, add your Google key and click Record all.'
     );
     goToStage(3);
   };
@@ -8375,6 +8384,40 @@ function getAudioPayload(customText, targetLangCode) {
                       Customize the printed QR card on the right, download PNG/SVG, or publish it to Webfitters, Canva, or any website.
                     </p>
                   </div>
+
+                  {websitePreviewHtml && (
+                    <section aria-label="Example website" className="space-y-2">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <div>
+                          <h3 className="text-sm font-semibold text-zinc-900 dark:text-white">
+                            See it on an example website
+                          </h3>
+                          <p className="text-xs text-zinc-600 dark:text-zinc-400">
+                            A pretend website with a Handouts tab. Open the handout the way a visitor would. Recordings play only in the downloaded website files.
+                          </p>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() =>
+                            downloadBlob(
+                              new Blob([websitePreviewHtml], { type: 'text/html;charset=utf-8' }),
+                              `${pageName}-example-website.html`
+                            )
+                          }
+                          className="px-3 py-1.5 rounded-lg border border-zinc-200 dark:border-zinc-700 text-xs font-semibold text-zinc-800 dark:text-zinc-100 inline-flex items-center gap-1.5"
+                        >
+                          <Download size={12} />
+                          <span>Download example</span>
+                        </button>
+                      </div>
+                      <iframe
+                        title="Example website preview"
+                        srcDoc={websitePreviewHtml}
+                        sandbox="allow-scripts allow-popups"
+                        className="w-full h-[600px] bg-white rounded-xl border border-zinc-200 dark:border-zinc-800"
+                      />
+                    </section>
+                  )}
 
                   {/* STEP 4: Highlighted Changed English Sentences & Threaded Document Verification */}
                   {docText.trim() && baselinePages.length === 0 && (
